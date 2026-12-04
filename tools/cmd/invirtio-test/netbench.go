@@ -82,6 +82,8 @@ type netBenchSuite struct {
 	// profiles are reported at the end of a native run.
 	perfJob  string
 	profiles []*bench.Profile
+	// raw is the raw output file of the running job.
+	raw string
 	// count is set to count each run's cycles with perf stat.
 	count   bool
 	mtu     int
@@ -156,7 +158,8 @@ and object to .data.dso.txt, at the end of a native run, and for the
 guest, which perf needs to have exited to find its symbols, with
 bench-perf-report once the device is disabled. The output
 directory gets results.json, runs.csv with one metric of one run on each
-line, and the summary, which bench-net-summary prints again. Run as root
+line, the summary, which bench-net-summary prints again, and in raw/ the
+commands and output of each run. Run as root
 on the linux-host kernel, with iperf3, netperf and ethtool, sockperf for
 its jobs, and perf for -perf.
 
@@ -531,6 +534,12 @@ func (s *netBenchSuite) runJobs(in *bench.Instance, ns string) error {
 				m   map[string]float64
 				err error
 			}
+			s.raw = filepath.Join(s.out, "raw", fmt.Sprintf("%s-%s-%d-%d.txt", j.Name, in.Target, in.Round, rep))
+			// A run's warm-up and measured commands append to its raw file, so
+			// the file of an earlier invocation is removed first.
+			if err := os.Remove(s.raw); err != nil && !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+			}
 			done := make(chan result, 1)
 			go func() {
 				m, err := j.run(s, ns)
@@ -626,10 +635,33 @@ func (s *netBenchSuite) runJobs(in *bench.Instance, ns string) error {
 }
 
 // run runs a command on the application CPUs in the namespace ns, which a
-// signal stops.
+// signal stops, and appends the command and its output to the running
+// job's raw output file.
 func (s *netBenchSuite) run(ns string, timeout time.Duration, argv ...string) harness.Result {
 	argv = harness.InNS(ns, bench.Pin(s.opts.AppCPUs, argv...)...)
-	return harness.RunContext(s.ctx, s.out, timeout, argv[0], argv[1:]...)
+	r := harness.RunContext(s.ctx, s.out, timeout, argv[0], argv[1:]...)
+	if err := appendRaw(s.raw, argv, r); err != nil {
+		fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+	}
+	return r
+}
+
+// appendRaw appends a command line, its exit code and its output to the
+// file path.
+func appendRaw(path string, argv []string, r harness.Result) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(f, "$ %s\n# exit %d\n%s", strings.Join(argv, " "), r.Code, r.Stdout)
+	if r.Stderr != "" {
+		fmt.Fprintf(f, "# stderr\n%s", r.Stderr)
+	}
+	_, err = fmt.Fprintln(f)
+	return errors.Join(err, f.Close())
 }
 
 func (s *netBenchSuite) iperf(ns string, args ...string) (harness.Iperf, error) {
