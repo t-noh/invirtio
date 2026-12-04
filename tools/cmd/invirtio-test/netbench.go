@@ -35,33 +35,36 @@ const (
 var netBenchTargets = []string{"native", "native-1q", "guest"}
 
 // A netBenchJob is one measurement, run against every target. Omits is set
-// for the jobs that leave out their first -omit seconds.
+// for the jobs that leave out their first -omit seconds. Setup, if set,
+// prepares each run before its time starts, such as by starting a server on
+// the DUT's side, and returns what undoes it once the run ends.
 type netBenchJob struct {
 	bench.Job
 	run   func(s *netBenchSuite, ns string) (map[string]float64, error)
 	omits bool
+	setup func(s *netBenchSuite, ns string) (func(), error)
 }
 
 var netBenchJobs = []netBenchJob{
-	{bench.Job{Name: "iperf3:tcp:tx-1", About: "TCP to the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 1), true},
-	{bench.Job{Name: "iperf3:tcp:tx-4", About: "TCP to the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 4), true},
-	{bench.Job{Name: "iperf3:tcp:rx-1", About: "TCP from the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 1), true},
-	{bench.Job{Name: "iperf3:tcp:rx-4", About: "TCP from the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 4), true},
-	{bench.Job{Name: "iperf3:tcp:tx-paced-1g", About: "TCP to the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "1G"), true},
-	{bench.Job{Name: "iperf3:tcp:rx-paced-1g", About: "TCP from the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "1G"), true},
-	{bench.Job{Name: "iperf3:tcp:tx-paced-2.5g", About: "TCP to the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "2500M"), true},
-	{bench.Job{Name: "iperf3:tcp:rx-paced-2.5g", About: "TCP from the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "2500M"), true},
-	{bench.Job{Name: "iperf3:udp:tx-64b", About: "64-byte UDP datagrams to the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(false), true},
-	{bench.Job{Name: "iperf3:udp:rx-64b", About: "64-byte UDP datagrams from the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(true), true},
-	{bench.Job{Name: "netperf:TCP_RR", About: "netperf TCP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("TCP_RR"), true},
-	{bench.Job{Name: "netperf:UDP_RR", About: "netperf UDP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("UDP_RR"), true},
-	{bench.Job{Name: "sockperf:ping-pong:udp", About: "sockperf ping-pong over UDP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", false), true},
-	{bench.Job{Name: "sockperf:ping-pong:tcp", About: "sockperf ping-pong over TCP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", true), true},
-	{bench.Job{Name: "sockperf:under-load:tcp-1k", About: "sockperf over TCP at 1,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=1000", "--reply-every=1"), true},
-	{bench.Job{Name: "sockperf:under-load:tcp-10k", About: "sockperf over TCP at 10,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=10000", "--reply-every=1"), true},
-	{bench.Job{Name: "sockperf:tp:udp-tx-64b", About: "64-byte sockperf UDP messages to the far end as fast as it sends", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchSockperfThroughput(64), true},
-	{bench.Job{Name: "ping:idle", About: "ping round trips on an idle link", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(false), false},
-	{bench.Job{Name: "ping:load", About: "ping round trips during a TCP stream", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(true), false},
+	{bench.Job{Name: "iperf3:tcp:tx-1", About: "TCP to the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 1), true, nil},
+	{bench.Job{Name: "iperf3:tcp:tx-4", About: "TCP to the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 4), true, nil},
+	{bench.Job{Name: "iperf3:tcp:rx-1", About: "TCP from the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 1), true, nil},
+	{bench.Job{Name: "iperf3:tcp:rx-4", About: "TCP from the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 4), true, nil},
+	{bench.Job{Name: "iperf3:tcp:tx-paced-1g", About: "TCP to the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "1G"), true, nil},
+	{bench.Job{Name: "iperf3:tcp:rx-paced-1g", About: "TCP from the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "1G"), true, nil},
+	{bench.Job{Name: "iperf3:tcp:tx-paced-2.5g", About: "TCP to the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "2500M"), true, nil},
+	{bench.Job{Name: "iperf3:tcp:rx-paced-2.5g", About: "TCP from the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "2500M"), true, nil},
+	{bench.Job{Name: "iperf3:udp:tx-64b", About: "64-byte UDP datagrams to the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(false), true, nil},
+	{bench.Job{Name: "iperf3:udp:rx-64b", About: "64-byte UDP datagrams from the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(true), true, nil},
+	{bench.Job{Name: "netperf:TCP_RR", About: "netperf TCP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("TCP_RR"), true, nil},
+	{bench.Job{Name: "netperf:UDP_RR", About: "netperf UDP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("UDP_RR"), true, nil},
+	{bench.Job{Name: "sockperf:ping-pong:udp", About: "sockperf ping-pong over UDP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", false), true, nil},
+	{bench.Job{Name: "sockperf:ping-pong:tcp", About: "sockperf ping-pong over TCP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", true), true, nil},
+	{bench.Job{Name: "sockperf:under-load:tcp-1k", About: "sockperf over TCP at 1,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=1000", "--reply-every=1"), true, nil},
+	{bench.Job{Name: "sockperf:under-load:tcp-10k", About: "sockperf over TCP at 10,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=10000", "--reply-every=1"), true, nil},
+	{bench.Job{Name: "sockperf:tp:udp-tx-64b", About: "64-byte sockperf UDP messages to the far end as fast as it sends", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchSockperfThroughput(64), true, nil},
+	{bench.Job{Name: "ping:idle", About: "ping round trips on an idle link", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(false), false, nil},
+	{bench.Job{Name: "ping:load", About: "ping round trips during a TCP stream", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(true), false, nil},
 }
 
 // netBenchOldNames maps the job names of older results to the current
@@ -233,6 +236,8 @@ Jobs:`+netBenchJobList())
 		tools = append(tools, "sockperf")
 		servers = append(servers, sockperfServers...)
 	}
+	appTools := s.appTools()
+	tools = append(tools, appTools...)
 	if s.perfJob != "" || s.count {
 		tools = append(tools, "perf")
 	}
@@ -240,9 +245,13 @@ Jobs:`+netBenchJobList())
 		return errors.New("-count needs pinned CPUs")
 	}
 	for _, tool := range tools {
-		if harness.Run("sh", "-c", "command -v "+tool).Code != 0 {
+		if harness.Run("sh", "-c", "command -v "+toolPath(tool)).Code != 0 {
 			return fmt.Errorf("%s is not installed", tool)
 		}
+	}
+	appEnv := map[string]string{}
+	if err := checkAppVersions(appTools, appEnv); err != nil {
+		return err
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -254,6 +263,9 @@ Jobs:`+netBenchJobList())
 	}
 	defer tuning.Restore()
 	s.results.Env = s.env()
+	for k, v := range appEnv {
+		s.results.Env[k] = v
+	}
 	s.results.Targets = targets
 	if s.far, err = netStartPeer(netPeerAddr, s.mtu, opts.PeerCPUs, servers...); err != nil {
 		return err
@@ -516,121 +528,136 @@ func (s *netBenchSuite) runJobs(in *bench.Instance, ns string) error {
 			if s.ctx.Err() != nil {
 				return errors.New("stopped by a signal")
 			}
-			var prof *bench.Profile
-			var delay time.Duration
-			if j.omits {
-				delay = time.Duration(s.omit) * time.Second
+			if err := s.runRep(in, ns, j, rep); err != nil {
+				return err
 			}
-			if s.perfJob != "" && strings.Contains(j.Name, s.perfJob) {
-				data := filepath.Join(s.out, fmt.Sprintf("perf-%s-%s-%d-%d.data", j.Name, in.Target, in.Round, rep))
-				var err error
-				prof, err = bench.StartProfile(s.ctx, s.opts.DeviceCPU, data, delay,
-					time.Duration(s.seconds+60)*time.Second)
-				if err != nil {
-					return fmt.Errorf("%s: %v", j.Name, err)
-				}
-			}
-			type result struct {
-				m   map[string]float64
-				err error
-			}
-			s.raw = filepath.Join(s.out, "raw", fmt.Sprintf("%s-%s-%d-%d.txt", j.Name, in.Target, in.Round, rep))
-			// A run's warm-up and measured commands append to its raw file, so
-			// the file of an earlier invocation is removed first.
-			if err := os.Remove(s.raw); err != nil && !errors.Is(err, os.ErrNotExist) {
-				fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
-			}
-			done := make(chan result, 1)
-			go func() {
-				m, err := j.run(s, ns)
-				done <- result{m, err}
-			}()
-			// Every measurement covers what the job reports, which leaves out
-			// its first -omit seconds, so the readings start after them. The
-			// guest's own counters, which its mconsole serves on the device
-			// CPU, are read a second earlier, within the warm-up.
-			early := max(delay-time.Second, 0)
-			waits := []time.Duration{early, delay - early}
-			var gbusy0, gtotal0 int64
-			var dma0 map[string]int64
-			var vcpu int
-			var cgroup string
-			var gstart time.Time
-			for i, wait := range waits {
-				select {
-				case r := <-done:
-					if prof != nil {
-						prof.Stop()
-					}
-					if r.err == nil {
-						r.err = errors.New("it ended within its warm-up")
-					}
-					return fmt.Errorf("%s: %v", j.Name, r.err)
-				case <-time.After(wait):
-				}
-				if i == 0 && s.guest != nil {
-					gstart = time.Now()
-					dma0 = s.guest.DMACounters()
-					gbusy0, gtotal0 = s.guestCPU()
-					vcpu = s.guest.VCPUThread()
-					cgroup = s.guest.Cgroup
-				}
-			}
-			var counter *bench.Counter
-			var cerr error
-			if s.count {
-				out := filepath.Join(s.out, fmt.Sprintf("perf-stat-%s-%s-%d-%d.csv", j.Name, in.Target, in.Round, rep))
-				counter, cerr = bench.StartCounter(s.ctx, s.opts.Sets(), out)
-			}
-			sched0 := harness.SchedStats(vcpu)
-			start := time.Now()
-			meter := bench.StartMeter(s.opts.Sets(), cgroup)
-			r := <-done
-			m, err := r.m, r.err
-			cpu := meter.Stop()
-			sched1 := harness.SchedStats(vcpu)
-			elapsed := time.Since(start)
-			if cerr != nil && err == nil {
-				err = cerr
-			}
-			if counter != nil {
-				cycles, cerr := counter.Stop(elapsed)
-				if cerr != nil && err == nil {
-					err = cerr
-				}
-				for k, v := range cycles {
-					cpu[k] = v
-				}
-			}
-			if prof != nil {
-				if perr := prof.Stop(); perr != nil && err == nil {
-					err = perr
-				}
-				s.profiles = append(s.profiles, prof)
-			}
-			if err != nil {
-				return fmt.Errorf("%s: %v", j.Name, err)
-			}
-			for k, v := range cpu {
-				m[k] = v
-			}
-			if s.guest != nil {
-				gbusy1, gtotal1 := s.guestCPU()
-				if gtotal1 > gtotal0 && gtotal0 > 0 {
-					m["guest_busy"] = float64(gbusy1-gbusy0) / float64(gtotal1-gtotal0)
-				}
-				for k, v := range bench.DMARates(dma0, s.guest.DMACounters(), time.Since(gstart)) {
-					m[k] = v
-				}
-				for k, v := range bench.SchedRates(sched0, sched1, elapsed) {
-					m[k] = v
-				}
-				s.memory.SampleGuest(s.guest.Proc("meminfo"))
-			}
-			fmt.Printf("  %s %d: %s\n", j.Name, rep, bench.Format(j.Job, m))
-			s.results.Runs = append(s.results.Runs, bench.Run{Job: j.Name, Target: in.Target, Round: in.Round, Rep: rep, Metrics: m})
 		}
 	}
+	return nil
+}
+
+// runRep runs repetition rep of job j, with its setup undone at the end.
+func (s *netBenchSuite) runRep(in *bench.Instance, ns string, j netBenchJob, rep int) error {
+	s.raw = filepath.Join(s.out, "raw", fmt.Sprintf("%s-%s-%d-%d.txt", j.Name, in.Target, in.Round, rep))
+	// A run's warm-up and measured commands append to its raw file, so
+	// the file of an earlier invocation is removed first.
+	if err := os.Remove(s.raw); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+	}
+	if j.setup != nil {
+		undo, err := j.setup(s, ns)
+		if err != nil {
+			return fmt.Errorf("%s: setup: %v", j.Name, err)
+		}
+		defer undo()
+	}
+	var prof *bench.Profile
+	var delay time.Duration
+	if j.omits {
+		delay = time.Duration(s.omit) * time.Second
+	}
+	if s.perfJob != "" && strings.Contains(j.Name, s.perfJob) {
+		data := filepath.Join(s.out, fmt.Sprintf("perf-%s-%s-%d-%d.data", j.Name, in.Target, in.Round, rep))
+		var err error
+		prof, err = bench.StartProfile(s.ctx, s.opts.DeviceCPU, data, delay,
+			time.Duration(s.seconds+60)*time.Second)
+		if err != nil {
+			return fmt.Errorf("%s: %v", j.Name, err)
+		}
+	}
+	type result struct {
+		m   map[string]float64
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		m, err := j.run(s, ns)
+		done <- result{m, err}
+	}()
+	// Every measurement covers what the job reports, which leaves out
+	// its first -omit seconds, so the readings start after them. The
+	// guest's own counters, which its mconsole serves on the device
+	// CPU, are read a second earlier, within the warm-up.
+	early := max(delay-time.Second, 0)
+	waits := []time.Duration{early, delay - early}
+	var gbusy0, gtotal0 int64
+	var dma0 map[string]int64
+	var vcpu int
+	var cgroup string
+	var gstart time.Time
+	for i, wait := range waits {
+		select {
+		case r := <-done:
+			if prof != nil {
+				prof.Stop()
+			}
+			if r.err == nil {
+				r.err = errors.New("it ended within its warm-up")
+			}
+			return fmt.Errorf("%s: %v", j.Name, r.err)
+		case <-time.After(wait):
+		}
+		if i == 0 && s.guest != nil {
+			gstart = time.Now()
+			dma0 = s.guest.DMACounters()
+			gbusy0, gtotal0 = s.guestCPU()
+			vcpu = s.guest.VCPUThread()
+			cgroup = s.guest.Cgroup
+		}
+	}
+	var counter *bench.Counter
+	var cerr error
+	if s.count {
+		out := filepath.Join(s.out, fmt.Sprintf("perf-stat-%s-%s-%d-%d.csv", j.Name, in.Target, in.Round, rep))
+		counter, cerr = bench.StartCounter(s.ctx, s.opts.Sets(), out)
+	}
+	sched0 := harness.SchedStats(vcpu)
+	start := time.Now()
+	meter := bench.StartMeter(s.opts.Sets(), cgroup)
+	r := <-done
+	m, err := r.m, r.err
+	cpu := meter.Stop()
+	sched1 := harness.SchedStats(vcpu)
+	elapsed := time.Since(start)
+	if cerr != nil && err == nil {
+		err = cerr
+	}
+	if counter != nil {
+		cycles, cerr := counter.Stop(elapsed)
+		if cerr != nil && err == nil {
+			err = cerr
+		}
+		for k, v := range cycles {
+			cpu[k] = v
+		}
+	}
+	if prof != nil {
+		if perr := prof.Stop(); perr != nil && err == nil {
+			err = perr
+		}
+		s.profiles = append(s.profiles, prof)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %v", j.Name, err)
+	}
+	for k, v := range cpu {
+		m[k] = v
+	}
+	if s.guest != nil {
+		gbusy1, gtotal1 := s.guestCPU()
+		if gtotal1 > gtotal0 && gtotal0 > 0 {
+			m["guest_busy"] = float64(gbusy1-gbusy0) / float64(gtotal1-gtotal0)
+		}
+		for k, v := range bench.DMARates(dma0, s.guest.DMACounters(), time.Since(gstart)) {
+			m[k] = v
+		}
+		for k, v := range bench.SchedRates(sched0, sched1, elapsed) {
+			m[k] = v
+		}
+		s.memory.SampleGuest(s.guest.Proc("meminfo"))
+	}
+	fmt.Printf("  %s %d: %s\n", j.Name, rep, bench.Format(j.Job, m))
+	s.results.Runs = append(s.results.Runs, bench.Run{Job: j.Name, Target: in.Target, Round: in.Round, Rep: rep, Metrics: m})
 	return nil
 }
 

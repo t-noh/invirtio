@@ -1,0 +1,69 @@
+package main
+
+import "testing"
+
+// memtierSummary has the shape of memtier 2.4.4's --json-out-file, as
+// run_stats.cpp writes it, cut to the fields that parseMemtier reads.
+const memtierSummary = `{
+"configuration": {"server": "10.71.0.1", "protocol": "memcache_text"},
+"ALL STATS": {
+"Sets": {"Count": 100, "Ops/sec": 9000.00, "Hits/sec": 0.00, "Misses/sec": 0.00, "Latency": 0.120, "Average Latency": 0.120,
+  "Percentile Latencies": {"p50.000": 0.111, "p99.000": 0.300, "p99.900": 0.500}},
+"Gets": {"Count": 1000, "Ops/sec": 90000.00, "Hits/sec": 89100.00, "Misses/sec": 900.00, "Latency": 0.110, "Average Latency": 0.110,
+  "Percentile Latencies": {"p50.000": 0.103, "p99.000": 0.280, "p99.900": 0.450}},
+"Totals": {"Count": 1100, "Ops/sec": 99000.00, "Hits/sec": 89100.00, "Misses/sec": 900.00, "Latency": 0.111, "Average Latency": 0.111,
+  "Percentile Latencies": {"p50.000": 0.104, "p99.000": 0.290, "p99.900": 0.470,
+    "Histogram log format": {"Compressed Histogram": "HISTFAAAACl4nJNpmSzMwMDAzQABTFCaEUQ"}}},
+"Runtime": {"Start time": 1, "Finish time": 30001, "Total duration": 30000, "Time unit": "MILLISECONDS", "Interrupted": "false"}
+}
+}`
+
+func TestParseMemtier(t *testing.T) {
+	m, err := parseMemtier([]byte(memtierSummary))
+	want := map[string]float64{"ops_per_s": 99000, "mean_us": 111, "p50_us": 104, "p99_us": 290, "p999_us": 470, "hit_pct": 99}
+	if err != nil || len(m) != len(want) {
+		t.Fatalf("parseMemtier = %v, %v", m, err)
+	}
+	for k, v := range want {
+		if d := m[k] - v; d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	if _, err := parseMemtier([]byte(`{"ALL STATS": {}}`)); err == nil {
+		t.Error("parseMemtier accepts a summary without operations")
+	}
+}
+
+// wrkSummary is wrk 4.1.0's output with --latency, as wrk.c prints it.
+const wrkSummary = `Running 10s test @ http://10.71.0.1/1k
+  2 threads and 32 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   351.47us  123.45us   5.67ms   89.12%
+    Req/Sec    45.12k     2.34k   50.00k    70.00%
+  Latency Distribution
+     50%  330.00us
+     75%  400.00us
+     90%  500.00us
+     99%    1.20ms
+  901234 requests in 10.00s, 1.10GB read
+  Socket errors: connect 0, read 2, write 0, timeout 1
+  Non-2xx or 3xx responses: 3
+Requests/sec:  90123.40
+Transfer/sec:    112.00MB
+`
+
+func TestParseWrk(t *testing.T) {
+	m, err := parseWrk(wrkSummary)
+	want := map[string]float64{"rps": 90123.4, "gbps": 112 * (1 << 20) * 8 / 1e9, "mean_us": 351.47, "p50_us": 330, "p99_us": 1200, "errors": 6}
+	if err != nil || len(m) != len(want) {
+		t.Fatalf("parseWrk = %v, %v", m, err)
+	}
+	for k, v := range want {
+		if d := m[k] - v; d > 1e-6 || d < -1e-6 {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	if _, err := parseWrk("unable to connect to 10.71.0.1:80 Connection refused\n"); err == nil {
+		t.Error("parseWrk accepts an error")
+	}
+}
