@@ -88,7 +88,10 @@ type netBenchSuite struct {
 	// raw is the raw output file of the running job.
 	raw string
 	// count is set to count each run's cycles with perf stat.
-	count   bool
+	count bool
+	// conns is the connections of each generator thread of the
+	// application jobs.
+	conns   int
 	mtu     int
 	seconds int
 	omit    int
@@ -173,6 +176,7 @@ Jobs:`+netBenchJobList())
 	mtu := fs.Int("mtu", 1500, "the MTU of both ports")
 	perfJob := fs.String("perf", "", "profile the device CPU with perf during the jobs whose names contain this string")
 	count := fs.Bool("count", false, "count the cycles and instructions of the CPU sets with perf stat during each run")
+	conns := fs.Int("conns-per-thread", 16, "the connections of each thread of memtier and wrk, which run a thread on each of the far end's CPUs")
 	jobs := fs.String("jobs", "", "run only the jobs whose names contain this string")
 	opts := bench.AddFlags(fs, 5, 1)
 	fs.Parse(args)
@@ -191,7 +195,10 @@ Jobs:`+netBenchJobList())
 	}
 	requireRoot()
 
-	s := &netBenchSuite{seconds: *seconds, omit: *omit, mtu: *mtu, opts: opts, perfJob: *perfJob, count: *count}
+	if *conns < 1 {
+		return errors.New("-conns-per-thread must be at least 1")
+	}
+	s := &netBenchSuite{seconds: *seconds, omit: *omit, mtu: *mtu, opts: opts, perfJob: *perfJob, count: *count, conns: *conns}
 	for _, j := range netBenchJobs {
 		if strings.Contains(j.Name, *jobs) {
 			s.jobs = append(s.jobs, j)
@@ -331,6 +338,7 @@ func (s *netBenchSuite) env() map[string]string {
 	}
 	env["perf"] = s.perfJob
 	env["count"] = strconv.FormatBool(s.count)
+	env["conns_per_thread"] = strconv.Itoa(s.conns)
 	env["iperf3"] = strings.SplitN(harness.Run("iperf3", "--version").Stdout, "\n", 2)[0]
 	env["netperf"] = strings.TrimSpace(harness.Run("netperf", "-V").Stdout)
 	if s.usesSockperf() {

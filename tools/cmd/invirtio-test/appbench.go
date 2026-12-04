@@ -27,9 +27,6 @@ import (
 const (
 	memtierKeys  = 100000
 	memtierValue = 32
-	// The generators run a thread on each of the far end's CPUs, with this
-	// many connections each.
-	connsPerThread = 16
 )
 
 // netBenchAppVersions are the versions of the servers and generators that
@@ -238,7 +235,7 @@ func memtierArgs() []string {
 func netBenchMemtier(s *netBenchSuite, ns string) (map[string]float64, error) {
 	run := func(seconds int, extra ...string) harness.Result {
 		args := append(memtierArgs(), "--ratio=1:10", "--key-pattern=R:R", "-t", fmt.Sprint(s.generatorThreads()),
-			"-c", fmt.Sprint(connsPerThread), fmt.Sprintf("--test-time=%d", seconds))
+			"-c", fmt.Sprint(s.conns), fmt.Sprintf("--test-time=%d", seconds))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, append(args, extra...)...)
 	}
 	if s.omit > 0 {
@@ -387,7 +384,7 @@ http {
 // and then for the -time seconds that it measures.
 func (s *netBenchSuite) wrk(file string, extra []string) (map[string]float64, error) {
 	run := func(seconds int) harness.Result {
-		argv := append([]string{toolPath("wrk"), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(connsPerThread * s.generatorThreads()),
+		argv := append([]string{toolPath("wrk"), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(s.conns * s.generatorThreads()),
 			"-d", fmt.Sprintf("%ds", seconds), "--latency"}, extra...)
 		argv = append(argv, fmt.Sprintf("http://%s/%s", netHostAddr, file))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, argv...)
