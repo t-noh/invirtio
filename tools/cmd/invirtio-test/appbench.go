@@ -41,7 +41,8 @@ var netBenchAppVersions = []struct {
 	{"memcached", "-V", "memcached 1.6.38 "},
 	{"memtier_benchmark", "--version", "v=2.4.4 "},
 	{"nginx", "-v", "nginx/1.26.3 "},
-	{"wrk", "-v", "wrk 4.1.0 "},
+	// Debian's wrk prints its package version, such as debian/4.1.0-4+b1.
+	{"wrk", "-v", "wrk debian/4.1.0-"},
 }
 
 // netBenchAppTools are the programs that the jobs of each tool need.
