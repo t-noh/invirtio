@@ -25,7 +25,7 @@ var sockperfLatencyKeys = []string{"tps", "mean_us", "p50_us", "p99_us", "p999_u
 
 var (
 	sockperfValidRE   = regexp.MustCompile(`\[Valid Duration\] RunTime=([0-9.]+) sec; SentMessages=(\d+); ReceivedMessages=(\d+)`)
-	sockperfTotalRE   = regexp.MustCompile(`\[Total Run\].*?SentMessages=(\d+)`)
+	sockperfSentRE    = regexp.MustCompile(`Total of (\d+) messages sent in ([0-9.]+) sec`)
 	sockperfAvgRE     = regexp.MustCompile(`====> avg-(?:rtt|latency)=([0-9.]+)`)
 	sockperfPctRE     = regexp.MustCompile(`---> percentile ([0-9.]+) =\s*([0-9.]+)`)
 	sockperfDroppedRE = regexp.MustCompile(`# dropped messages = (\d+)`)
@@ -101,10 +101,8 @@ func parseSockperfLatency(out string) (map[string]float64, error) {
 
 // netBenchSockperfThroughput sends UDP messages of size bytes to the far end
 // as fast as sockperf can. A throughput client gets no replies, so the far
-// end's UDP counter gives the datagrams that reached its socket. The
-// counter also covers sockperf's own warm-up, so loss compares it with
-// every message sent, and the received rate is the sending rate of the
-// valid duration less that loss.
+// end's UDP counter, read around the whole run, gives the datagrams that
+// reached its socket.
 func netBenchSockperfThroughput(size int) func(*netBenchSuite, string) (map[string]float64, error) {
 	return func(s *netBenchSuite, ns string) (map[string]float64, error) {
 		var start float64
@@ -118,38 +116,36 @@ func netBenchSockperfThroughput(size int) func(*netBenchSuite, string) (map[stri
 		if err = errors.Join(startErr, err); err != nil {
 			return nil, err
 		}
-		total := m["total_sent"]
-		delete(m, "total_sent")
-		// The far end also receives sockperf's few dummy messages before the
-		// test, so it may count slightly more than were sent.
+		sent, secs := m["sent"], m["seconds"]
+		// The far end also receives the few dummy messages that sockperf
+		// sends before the test, so it may count slightly more than were
+		// sent.
 		received := end - start
-		if received > total*1.01 {
-			return nil, fmt.Errorf("the far end received %.0f datagrams of %.0f sent", received, total)
+		if received > sent*1.01 {
+			return nil, fmt.Errorf("the far end received %.0f datagrams of %.0f sent", received, sent)
 		}
-		loss := max(total-received, 0) / total
-		m["received_kpps"] = m["sent_kpps"] * (1 - loss)
-		m["loss_pct"] = 100 * loss
-		return m, nil
+		received = min(received, sent)
+		return map[string]float64{
+			"sent_kpps":     sent / secs / 1e3,
+			"received_kpps": received / secs / 1e3,
+			"loss_pct":      100 * (sent - received) / sent,
+		}, nil
 	}
 }
 
-// parseSockperfThroughput parses the summary of a throughput client into
-// its sending rate over the valid duration and the messages it sent in the
-// whole run.
+// parseSockperfThroughput parses the messages that a throughput client sent
+// and the seconds it took from its summary.
 func parseSockperfThroughput(out string) (map[string]float64, error) {
-	bad := fmt.Errorf("sockperf printed %q", strings.TrimSpace(out))
-	v := sockperfValidRE.FindStringSubmatch(out)
-	t := sockperfTotalRE.FindStringSubmatch(out)
-	if v == nil || t == nil {
-		return nil, bad
+	t := sockperfSentRE.FindStringSubmatch(out)
+	if t == nil {
+		return nil, fmt.Errorf("sockperf printed %q", strings.TrimSpace(out))
 	}
-	secs, _ := strconv.ParseFloat(v[1], 64)
-	sent, _ := strconv.ParseFloat(v[2], 64)
-	total, _ := strconv.ParseFloat(t[1], 64)
-	if secs <= 0 || sent <= 0 || total < sent {
-		return nil, bad
+	sent, _ := strconv.ParseFloat(t[1], 64)
+	secs, _ := strconv.ParseFloat(t[2], 64)
+	if sent <= 0 || secs <= 0 {
+		return nil, fmt.Errorf("sockperf printed %q", strings.TrimSpace(out))
 	}
-	return map[string]float64{"sent_kpps": sent / secs / 1e3, "total_sent": total}, nil
+	return map[string]float64{"sent": sent, "seconds": secs}, nil
 }
 
 // peerUDPInDatagrams reads the UDP datagrams that the far end's namespace
