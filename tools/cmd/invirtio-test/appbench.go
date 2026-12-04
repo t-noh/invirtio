@@ -272,7 +272,9 @@ func parseMemtier(data []byte) (map[string]float64, error) {
 		return nil, errors.New("memtier's JSON summary has no operations")
 	}
 	m := map[string]float64{"ops_per_s": t.Ops, "mean_us": t.Latency * 1000}
-	for key, name := range map[string]string{"p50.000": "p50_us", "p99.000": "p99_us", "p99.900": "p999_us"} {
+	// memtier formats the keys as p%.3f but cuts them to six characters,
+	// such as p50.00.
+	for key, name := range map[string]string{"p50.00": "p50_us", "p99.00": "p99_us", "p99.90": "p999_us"} {
 		var v float64
 		if err := json.Unmarshal(t.Pct[key], &v); err != nil {
 			return nil, fmt.Errorf("memtier's JSON summary has no %s latency", key)

@@ -8,11 +8,11 @@ const memtierSummary = `{
 "configuration": {"server": "10.71.0.1", "protocol": "memcache_text"},
 "ALL STATS": {
 "Sets": {"Count": 100, "Ops/sec": 9000.00, "Hits/sec": 0.00, "Misses/sec": 0.00, "Latency": 0.120, "Average Latency": 0.120,
-  "Percentile Latencies": {"p50.000": 0.111, "p99.000": 0.300, "p99.900": 0.500}},
+  "Percentile Latencies": {"p50.00": 0.111, "p99.00": 0.300, "p99.90": 0.500}},
 "Gets": {"Count": 1000, "Ops/sec": 90000.00, "Hits/sec": 89100.00, "Misses/sec": 900.00, "Latency": 0.110, "Average Latency": 0.110,
-  "Percentile Latencies": {"p50.000": 0.103, "p99.000": 0.280, "p99.900": 0.450}},
+  "Percentile Latencies": {"p50.00": 0.103, "p99.00": 0.280, "p99.90": 0.450}},
 "Totals": {"Count": 1100, "Ops/sec": 99000.00, "Hits/sec": 89100.00, "Misses/sec": 900.00, "Latency": 0.111, "Average Latency": 0.111,
-  "Percentile Latencies": {"p50.000": 0.104, "p99.000": 0.290, "p99.900": 0.470,
+  "Percentile Latencies": {"p50.00": 0.104, "p99.00": 0.290, "p99.90": 0.470,
     "Histogram log format": {"Compressed Histogram": "HISTFAAAACl4nJNpmSzMwMDAzQABTFCaEUQ"}}},
 "Runtime": {"Start time": 1, "Finish time": 30001, "Total duration": 30000, "Time unit": "MILLISECONDS", "Interrupted": "false"}
 }
