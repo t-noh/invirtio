@@ -43,20 +43,32 @@ type netBenchJob struct {
 }
 
 var netBenchJobs = []netBenchJob{
-	{bench.Job{Name: "tcp-tx-1", About: "TCP to the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 1), true},
-	{bench.Job{Name: "tcp-tx-4", About: "TCP to the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 4), true},
-	{bench.Job{Name: "tcp-rx-1", About: "TCP from the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 1), true},
-	{bench.Job{Name: "tcp-rx-4", About: "TCP from the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 4), true},
-	{bench.Job{Name: "paced-tx-1g", About: "TCP to the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "1G"), true},
-	{bench.Job{Name: "paced-rx-1g", About: "TCP from the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "1G"), true},
-	{bench.Job{Name: "paced-tx-2.5g", About: "TCP to the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "2500M"), true},
-	{bench.Job{Name: "paced-rx-2.5g", About: "TCP from the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "2500M"), true},
-	{bench.Job{Name: "udp64-tx", About: "64-byte UDP datagrams to the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(false), true},
-	{bench.Job{Name: "udp64-rx", About: "64-byte UDP datagrams from the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(true), true},
-	{bench.Job{Name: "tcp-rr", About: "netperf TCP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("TCP_RR"), true},
-	{bench.Job{Name: "udp-rr", About: "netperf UDP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("UDP_RR"), true},
-	{bench.Job{Name: "ping-idle", About: "ping round trips on an idle link", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(false), false},
-	{bench.Job{Name: "ping-load", About: "ping round trips during a TCP stream", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(true), false},
+	{bench.Job{Name: "iperf3:tcp:tx-1", About: "TCP to the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 1), true},
+	{bench.Job{Name: "iperf3:tcp:tx-4", About: "TCP to the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(false, 4), true},
+	{bench.Job{Name: "iperf3:tcp:rx-1", About: "TCP from the far end, one stream", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 1), true},
+	{bench.Job{Name: "iperf3:tcp:rx-4", About: "TCP from the far end, four streams", Metrics: []string{"gbps", "retransmits"}}, netBenchTCP(true, 4), true},
+	{bench.Job{Name: "iperf3:tcp:tx-paced-1g", About: "TCP to the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "1G"), true},
+	{bench.Job{Name: "iperf3:tcp:rx-paced-1g", About: "TCP from the far end, one stream paced at 1 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "1G"), true},
+	{bench.Job{Name: "iperf3:tcp:tx-paced-2.5g", About: "TCP to the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(false, "2500M"), true},
+	{bench.Job{Name: "iperf3:tcp:rx-paced-2.5g", About: "TCP from the far end, one stream paced at 2.5 Gb/s", Metrics: []string{"gbps", "retransmits"}}, netBenchPacedTCP(true, "2500M"), true},
+	{bench.Job{Name: "iperf3:udp:tx-64b", About: "64-byte UDP datagrams to the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(false), true},
+	{bench.Job{Name: "iperf3:udp:rx-64b", About: "64-byte UDP datagrams from the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(true), true},
+	{bench.Job{Name: "netperf:TCP_RR", About: "netperf TCP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("TCP_RR"), true},
+	{bench.Job{Name: "netperf:UDP_RR", About: "netperf UDP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("UDP_RR"), true},
+	{bench.Job{Name: "ping:idle", About: "ping round trips on an idle link", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(false), false},
+	{bench.Job{Name: "ping:load", About: "ping round trips during a TCP stream", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(true), false},
+}
+
+// netBenchOldNames maps the job names of older results to the current
+// ones, so that bench-net-summary still reads them.
+var netBenchOldNames = map[string]string{
+	"tcp-tx-1": "iperf3:tcp:tx-1", "tcp-tx-4": "iperf3:tcp:tx-4",
+	"tcp-rx-1": "iperf3:tcp:rx-1", "tcp-rx-4": "iperf3:tcp:rx-4",
+	"paced-tx-1g": "iperf3:tcp:tx-paced-1g", "paced-rx-1g": "iperf3:tcp:rx-paced-1g",
+	"paced-tx-2.5g": "iperf3:tcp:tx-paced-2.5g", "paced-rx-2.5g": "iperf3:tcp:rx-paced-2.5g",
+	"udp64-tx": "iperf3:udp:tx-64b", "udp64-rx": "iperf3:udp:rx-64b",
+	"tcp-rr": "netperf:TCP_RR", "udp-rr": "netperf:UDP_RR",
+	"ping-idle": "ping:idle", "ping-load": "ping:load",
 }
 
 type netBenchSuite struct {
@@ -268,7 +280,7 @@ Jobs:`+netBenchJobList())
 func netBenchJobList() string {
 	var b strings.Builder
 	for _, j := range netBenchJobs {
-		fmt.Fprintf(&b, "\n  %-13s %s", j.Name, j.About)
+		fmt.Fprintf(&b, "\n  %-26s %s", j.Name, j.About)
 	}
 	return b.String()
 }
@@ -739,6 +751,11 @@ Print the summary of a bench-net run from its results.json.`)
 	r, err := bench.Load(fs.Arg(0))
 	if err != nil {
 		return err
+	}
+	for i, run := range r.Runs {
+		if name, ok := netBenchOldNames[run.Job]; ok {
+			r.Runs[i].Job = name
+		}
 	}
 	fmt.Print(r.Summary(netBenchJobDefs()))
 	return nil
