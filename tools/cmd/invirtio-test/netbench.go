@@ -55,6 +55,11 @@ var netBenchJobs = []netBenchJob{
 	{bench.Job{Name: "iperf3:udp:rx-64b", About: "64-byte UDP datagrams from the far end at an unlimited rate", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchUDP(true), true},
 	{bench.Job{Name: "netperf:TCP_RR", About: "netperf TCP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("TCP_RR"), true},
 	{bench.Job{Name: "netperf:UDP_RR", About: "netperf UDP_RR with 1-byte messages", Metrics: []string{"tps", "mean_us", "p50_us", "p99_us"}}, netBenchRR("UDP_RR"), true},
+	{bench.Job{Name: "sockperf:ping-pong:udp", About: "sockperf ping-pong over UDP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", false), true},
+	{bench.Job{Name: "sockperf:ping-pong:tcp", About: "sockperf ping-pong over TCP with its default message size", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("ping-pong", true), true},
+	{bench.Job{Name: "sockperf:under-load:tcp-1k", About: "sockperf over TCP at 1,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=1000", "--reply-every=1"), true},
+	{bench.Job{Name: "sockperf:under-load:tcp-10k", About: "sockperf over TCP at 10,000 messages per second, each answered", Metrics: sockperfLatencyKeys}, netBenchSockperfLatency("under-load", true, "--mps=10000", "--reply-every=1"), true},
+	{bench.Job{Name: "sockperf:tp:udp-tx-64b", About: "64-byte sockperf UDP messages to the far end as fast as it sends", Metrics: []string{"sent_kpps", "received_kpps", "loss_pct"}}, netBenchSockperfThroughput(64), true},
 	{bench.Job{Name: "ping:idle", About: "ping round trips on an idle link", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(false), false},
 	{bench.Job{Name: "ping:load", About: "ping round trips during a TCP stream", Metrics: []string{"avg_us", "max_us", "mdev_us"}}, netBenchPing(true), false},
 }
@@ -103,8 +108,8 @@ usage: invirtio-test bench-net [options] [<target>...]
 
 Benchmark the VDUSE virtio-net backend on the X710, whose two ports are
 cabled to each other. Port 1 stays on the host's i40e in the network
-namespace vnet-peer, with iperf3 and netserver, as the far end. Each target
-is one of:
+namespace vnet-peer, with iperf3, netserver and, for the sockperf jobs,
+sockperf servers, as the far end. Each target is one of:
   native     port 0 on the host's i40e, with the queues that i40e chooses
              and their interrupts spread in turn over the CPUs outside
              the cores of -app-cpus and -peer-cpus
@@ -152,8 +157,8 @@ guest, which perf needs to have exited to find its symbols, with
 bench-perf-report once the device is disabled. The output
 directory gets results.json, runs.csv with one metric of one run on each
 line, and the summary, which bench-net-summary prints again. Run as root
-on the linux-host kernel, with iperf3, netperf and ethtool, and perf for
--perf.
+on the linux-host kernel, with iperf3, netperf and ethtool, sockperf for
+its jobs, and perf for -perf.
 
 Jobs:`+netBenchJobList())
 	out := fs.String("out", filepath.Join(root, "build/bench-net"), "the output directory")
@@ -220,6 +225,11 @@ Jobs:`+netBenchJobList())
 		return err
 	}
 	tools := []string{"iperf3", "netperf", "netserver", "ethtool", "ping", "taskset"}
+	servers := [][]string{{"iperf3", "-s"}, {"netserver", "-D"}}
+	if s.usesSockperf() {
+		tools = append(tools, "sockperf")
+		servers = append(servers, sockperfServers...)
+	}
 	if s.perfJob != "" || s.count {
 		tools = append(tools, "perf")
 	}
@@ -242,7 +252,7 @@ Jobs:`+netBenchJobList())
 	defer tuning.Restore()
 	s.results.Env = s.env()
 	s.results.Targets = targets
-	if s.far, err = netStartPeer(netPeerAddr, s.mtu, opts.PeerCPUs, "iperf3", "netserver"); err != nil {
+	if s.far, err = netStartPeer(netPeerAddr, s.mtu, opts.PeerCPUs, servers...); err != nil {
 		return err
 	}
 	defer s.cleanup()
@@ -280,7 +290,7 @@ Jobs:`+netBenchJobList())
 func netBenchJobList() string {
 	var b strings.Builder
 	for _, j := range netBenchJobs {
-		fmt.Fprintf(&b, "\n  %-26s %s", j.Name, j.About)
+		fmt.Fprintf(&b, "\n  %-28s %s", j.Name, j.About)
 	}
 	return b.String()
 }
@@ -308,8 +318,16 @@ func (s *netBenchSuite) env() map[string]string {
 	env["count"] = strconv.FormatBool(s.count)
 	env["iperf3"] = strings.SplitN(harness.Run("iperf3", "--version").Stdout, "\n", 2)[0]
 	env["netperf"] = strings.TrimSpace(harness.Run("netperf", "-V").Stdout)
+	if s.usesSockperf() {
+		env["sockperf"] = strings.SplitN(strings.TrimSpace(harness.Run("sockperf", "--version").Output()), "\n", 2)[0]
+	}
 	env["nic"] = strings.TrimSpace(harness.Run("lspci", "-s", netGuestPort).Stdout)
 	return env
+}
+
+// usesSockperf reports whether a selected job runs sockperf.
+func (s *netBenchSuite) usesSockperf() bool {
+	return slices.ContainsFunc(s.jobs, func(j netBenchJob) bool { return strings.HasPrefix(j.Name, "sockperf:") })
 }
 
 // report writes the reports of the profiles, unless a guest runs, whose

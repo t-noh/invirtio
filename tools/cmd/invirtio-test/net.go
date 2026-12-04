@@ -224,7 +224,7 @@ func (s *netSuite) setup() error {
 		harness.Release(net)
 	}
 	var err error
-	if s.far, err = netStartPeer(s.peerAddr, netMTU, "", "iperf3"); err != nil {
+	if s.far, err = netStartPeer(s.peerAddr, netMTU, "", []string{"iperf3", "-s"}); err != nil {
 		return err
 	}
 	s.peerNet = s.far.net
@@ -653,9 +653,10 @@ type netFarEnd struct {
 var linkDownOnCloseRE = regexp.MustCompile(`(?m)^link-down-on-close\s*:\s*(on|off)`)
 
 // netStartPeer moves port 1 of the X710 to netPeerNS with the address
-// addr and the MTU, and starts the servers there. With cpus, the servers
-// run on those host CPUs and port 1's interrupts go to them.
-func netStartPeer(addr string, mtu int, cpus string, servers ...string) (*netFarEnd, error) {
+// addr and the MTU, and starts the servers, each a command line, there.
+// With cpus, the servers run on those host CPUs and port 1's interrupts go
+// to them.
+func netStartPeer(addr string, mtu int, cpus string, servers ...[]string) (*netFarEnd, error) {
 	// Deleting a namespace that an earlier run left returns port 1 to the
 	// host.
 	harness.Run("ip", "netns", "del", netPeerNS)
@@ -696,10 +697,7 @@ func netStartPeer(addr string, mtu int, cpus string, servers ...string) (*netFar
 		}
 	}
 	for _, server := range servers {
-		argv := harness.InNS(netPeerNS, bench.Pin(cpus, server, "-s")...)
-		if server == "netserver" {
-			argv = harness.InNS(netPeerNS, bench.Pin(cpus, server, "-D")...)
-		}
+		argv := harness.InNS(netPeerNS, bench.Pin(cpus, server...)...)
 		cmd := exec.Command(argv[0], argv[1:]...)
 		// The server is in a process group of its own, so that a terminal's
 		// signals reach only invirtio-test.
