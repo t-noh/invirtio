@@ -32,10 +32,11 @@ fi
 (
     cd "$SRC/memtier_benchmark"
     autoreconf -ivf
-    ./configure --prefix="$OUT" --disable-tls
+    ./configure --disable-tls
     make -j"$(nproc)"
-    make install
 )
+# make install would also put a bash completion in the system's directory.
+install -m 755 "$SRC/memtier_benchmark/memtier_benchmark" "$OUT/bin/memtier_benchmark"
 
 if [ ! -d "$SRC/wrk2" ]; then
     git clone https://github.com/giltene/wrk2.git "$SRC/wrk2"
