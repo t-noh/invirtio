@@ -31,7 +31,7 @@ if [ "$config" != native ] && [ -n "$base" ] && [ ! -e "$top/snapdiff-native-$co
     mv "$top/snapdiff-native-$config.txt.new" "$top/snapdiff-native-$config.txt"
 fi
 
-extra=()
+read -ra extra <<<"$RUN_ARGS"
 if [ -n "$RUN_PERF" ]; then
     extra+=(-perf "$RUN_PERF")
 fi
