@@ -25,12 +25,11 @@ import (
 // cpu_peer the generator.
 
 const (
-	memtierKeys    = 100000
-	memtierValue   = 32
-	memtierThreads = 2
-	memtierClients = 16
-	wrkThreads     = 2
-	wrkConnections = 32
+	memtierKeys  = 100000
+	memtierValue = 32
+	// The generators run a thread on each of the far end's CPUs, with this
+	// many connections each.
+	connsPerThread = 16
 )
 
 // netBenchAppVersions are the versions of the servers and generators that
@@ -68,6 +67,17 @@ func init() {
 		}
 	}
 	netBenchJobs = append(netBenchJobs, netBenchAppJobs...)
+}
+
+// generatorThreads returns the number of the far end's CPUs, or 2 when the
+// benchmark does not pin the far end.
+func (s *netBenchSuite) generatorThreads() int {
+	for _, set := range s.opts.Sets() {
+		if set.Name == "peer" && len(set.CPUs) > 0 {
+			return len(set.CPUs)
+		}
+	}
+	return 2
 }
 
 // toolPath returns the program name, or its path in build/bench-tools/bin,
@@ -227,8 +237,8 @@ func memtierArgs() []string {
 // its JSON summary next to the raw output file.
 func netBenchMemtier(s *netBenchSuite, ns string) (map[string]float64, error) {
 	run := func(seconds int, extra ...string) harness.Result {
-		args := append(memtierArgs(), "--ratio=1:10", "--key-pattern=R:R", "-t", fmt.Sprint(memtierThreads),
-			"-c", fmt.Sprint(memtierClients), fmt.Sprintf("--test-time=%d", seconds))
+		args := append(memtierArgs(), "--ratio=1:10", "--key-pattern=R:R", "-t", fmt.Sprint(s.generatorThreads()),
+			"-c", fmt.Sprint(connsPerThread), fmt.Sprintf("--test-time=%d", seconds))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, append(args, extra...)...)
 	}
 	if s.omit > 0 {
@@ -377,7 +387,7 @@ http {
 // and then for the -time seconds that it measures.
 func (s *netBenchSuite) wrk(file string, extra []string) (map[string]float64, error) {
 	run := func(seconds int) harness.Result {
-		argv := append([]string{toolPath("wrk"), "-t", fmt.Sprint(wrkThreads), "-c", fmt.Sprint(wrkConnections),
+		argv := append([]string{toolPath("wrk"), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(connsPerThread * s.generatorThreads()),
 			"-d", fmt.Sprintf("%ds", seconds), "--latency"}, extra...)
 		argv = append(argv, fmt.Sprintf("http://%s/%s", netHostAddr, file))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, argv...)
