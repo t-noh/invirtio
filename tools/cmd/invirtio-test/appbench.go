@@ -27,6 +27,20 @@ import (
 const (
 	memtierKeys  = 100000
 	memtierValue = 32
+	wrk2Commit   = "44a94c17d8e6a0bac8559b53da76848e430cb7a7"
+	// wrk2 resets its latency histograms once its calibration of 10 s and
+	// 5 ms for each connection of a thread ends, so a run reports the latency
+	// of what follows.
+	wrk2MinSeconds = 20
+)
+
+// The fixed rates of the wrk2 jobs, in requests per second. For 1 KiB they
+// step from well below the guest's maximum of about 100,000 to past it and
+// below native's of about 115,000, and for 1 MiB they step up to the link's
+// limit of about 1,120.
+var (
+	wrk2Rates1k = []int{10000, 25000, 50000, 75000, 90000, 100000, 110000}
+	wrk2Rates1m = []int{100, 250, 500, 750, 1000, 1100}
 )
 
 // netBenchAppVersions are the versions of the servers and generators that
@@ -39,12 +53,14 @@ var netBenchAppVersions = []struct {
 	{"nginx", "-v", "nginx/1.26.3 "},
 	// Debian's wrk prints its package version, such as debian/4.1.0-4+b1.
 	{"wrk", "-v", "wrk debian/4.1.0-"},
+	{"wrk2", "-v", "wrk 4.0.0 "},
 }
 
 // netBenchAppTools are the programs that the jobs of each tool need.
 var netBenchAppTools = map[string][]string{
 	"memtier": {"memcached", "memtier_benchmark"},
 	"wrk":     {"nginx", "wrk"},
+	"wrk2":    {"nginx", "wrk2"},
 }
 
 var netBenchAppJobs = []netBenchJob{
@@ -62,6 +78,12 @@ func init() {
 				netBenchAppJobs = append(netBenchAppJobs, wrkJob(workers, size.name, size.bytes, close))
 			}
 		}
+	}
+	for _, rate := range wrk2Rates1k {
+		netBenchAppJobs = append(netBenchAppJobs, wrk2Job("1k", 1<<10, rate))
+	}
+	for _, rate := range wrk2Rates1m {
+		netBenchAppJobs = append(netBenchAppJobs, wrk2Job("1m", 1<<20, rate))
 	}
 	netBenchJobs = append(netBenchJobs, netBenchAppJobs...)
 }
@@ -102,7 +124,7 @@ func (s *netBenchSuite) appTools() []string {
 }
 
 // checkAppVersions checks the versions of the programs, and records each
-// version line in env.
+// version line and wrk2's commit in env.
 func checkAppVersions(tools []string, env map[string]string) error {
 	for _, v := range netBenchAppVersions {
 		if !slices.Contains(tools, v.tool) {
@@ -114,6 +136,15 @@ func checkAppVersions(tools []string, env map[string]string) error {
 			return fmt.Errorf("%s printed %q for %s, not %s", v.tool, line, v.arg, strings.TrimSpace(v.want))
 		}
 		env[v.tool] = line
+	}
+	// wrk2 prints the version of the wrk that it forked, so the commit that
+	// bench-tools-build.sh records identifies it.
+	if slices.Contains(tools, "wrk2") {
+		commit := harness.Read(filepath.Join(harness.RepoRoot(), "build/bench-tools/wrk2.commit"))
+		if commit != wrk2Commit {
+			return fmt.Errorf("wrk2 was built from %q, not %s, so run scripts/bench-tools-build.sh", commit, wrk2Commit)
+		}
+		env["wrk2_commit"] = commit
 	}
 	return nil
 }
@@ -316,7 +347,7 @@ func wrkJob(workers int, sizeName string, size int, close bool) netBenchJob {
 	return netBenchJob{
 		Job: bench.Job{Name: name, About: about, Metrics: wrkKeysOut},
 		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
-			return s.wrk(sizeName, extra)
+			return s.wrk("wrk", sizeName, extra)
 		},
 		omits: true,
 		setup: func(s *netBenchSuite, ns string) (func(), error) {
@@ -380,25 +411,66 @@ http {
 	}, nil
 }
 
-// wrk runs wrk for the -omit seconds of warm-up, whose results it drops,
-// and then for the -time seconds that it measures.
-func (s *netBenchSuite) wrk(file string, extra []string) (map[string]float64, error) {
+// wrk runs wrk or wrk2, tool, for the -omit seconds of warm-up, whose
+// results it drops, and then for the -time seconds that it measures.
+func (s *netBenchSuite) wrk(tool, file string, extra []string) (map[string]float64, error) {
 	run := func(seconds int) harness.Result {
-		argv := append([]string{toolPath("wrk"), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(s.conns * s.generatorThreads()),
+		argv := append([]string{toolPath(tool), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(s.conns * s.generatorThreads()),
 			"-d", fmt.Sprintf("%ds", seconds), "--latency"}, extra...)
 		argv = append(argv, fmt.Sprintf("http://%s/%s", netHostAddr, file))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, argv...)
 	}
 	if s.omit > 0 {
 		if r := run(s.omit); r.Code != 0 {
-			return nil, fmt.Errorf("warm-up: wrk printed %q", strings.TrimSpace(r.Output()))
+			return nil, fmt.Errorf("warm-up: %s printed %q", tool, strings.TrimSpace(r.Output()))
 		}
 	}
 	r := run(s.seconds)
 	if r.Code != 0 {
-		return nil, fmt.Errorf("wrk printed %q", strings.TrimSpace(r.Output()))
+		return nil, fmt.Errorf("%s printed %q", tool, strings.TrimSpace(r.Output()))
 	}
 	return parseWrk(r.Stdout)
+}
+
+var wrk2KeysOut = []string{"offered_rps", "rps", "achieved_pct", "gbps", "mean_us", "p50_us", "p99_us", "p999_us", "errors"}
+
+// wrk2Job runs nginx with 2 worker processes, serving a file of size bytes
+// over connections that stay open, and wrk2 at the fixed total rate, which
+// sends each request at its scheduled time whether or not earlier ones were
+// answered, and measures latency from that time.
+func wrk2Job(sizeName string, size, rate int) netBenchJob {
+	return netBenchJob{
+		Job: bench.Job{
+			Name:    fmt.Sprintf("wrk2:http:w2-%s-r%d", sizeName, rate),
+			About:   fmt.Sprintf("nginx with 2 workers, wrk2 at %d requests per second for a %s file", rate, sizeName),
+			Metrics: wrk2KeysOut,
+		},
+		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
+			if s.seconds < wrk2MinSeconds {
+				return nil, fmt.Errorf("wrk2 needs -time %d or more, since it calibrates for its first 10 s", wrk2MinSeconds)
+			}
+			// wrk2 counts a connection as timed out once 2 s pass since its last
+			// request, which an idle connection reaches when it sends less than
+			// once a second.
+			if gap := float64(s.generatorThreads()*s.conns) / float64(rate); gap > 1 {
+				return nil, fmt.Errorf("each connection would send every %.1f s, which wrk2 counts as timing out, so use fewer connections", gap)
+			}
+			m, err := s.wrk("wrk2", sizeName, []string{"-R", fmt.Sprint(rate)})
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := m["p999_us"]; !ok {
+				return nil, errors.New("wrk2 printed no 99.9th percentile")
+			}
+			m["offered_rps"] = float64(rate)
+			m["achieved_pct"] = 100 * m["rps"] / float64(rate)
+			return m, nil
+		},
+		omits: true,
+		setup: func(s *netBenchSuite, ns string) (func(), error) {
+			return s.startNginx(ns, 2, sizeName, size)
+		},
+	}
 }
 
 var (
@@ -416,8 +488,9 @@ func wrkMicros(value, unit string) float64 {
 	return v * map[string]float64{"us": 1, "ms": 1e3, "s": 1e6, "m": 60e6, "h": 3600e6}[unit]
 }
 
-// parseWrk parses the summary of wrk with --latency. errors counts
-// the socket errors and the responses that were not 2xx or 3xx.
+// parseWrk parses the summary of wrk or wrk2 with --latency, whose 99.9th
+// percentile only wrk2 prints. errors counts the socket errors and the
+// responses that were not 2xx or 3xx.
 func parseWrk(out string) (map[string]float64, error) {
 	bad := fmt.Errorf("wrk printed %q", strings.TrimSpace(out))
 	lat := wrkLatencyRE.FindStringSubmatch(out)
@@ -438,6 +511,8 @@ func parseWrk(out string) (map[string]float64, error) {
 			m["p50_us"] = wrkMicros(p[2], p[3])
 		case 99:
 			m["p99_us"] = wrkMicros(p[2], p[3])
+		case 99.9:
+			m["p999_us"] = wrkMicros(p[2], p[3])
 		}
 	}
 	if _, ok := m["p50_us"]; !ok {

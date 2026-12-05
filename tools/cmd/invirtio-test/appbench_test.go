@@ -67,3 +67,45 @@ func TestParseWrk(t *testing.T) {
 		t.Error("parseWrk accepts an error")
 	}
 }
+
+// wrk2Summary is wrk2's output with --latency, as wrk.c at commit 44a94c1
+// prints it, cut to the lines that parseWrk reads.
+const wrk2Summary = `Running 30s test @ http://10.71.0.1/1k
+  6 threads and 96 connections
+  Thread calibration: mean lat.: 0.412ms, rate sampling interval: 10ms
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   210.33us   80.12us   3.10ms   75.00%
+    Req/Sec     8.79k   500.00     10.00k    70.00%
+  Latency Distribution (HdrHistogram - Recorded Latency)
+ 50.000%  198.00us
+ 75.000%  240.00us
+ 90.000%  290.00us
+ 99.000%  450.00us
+ 99.900%    1.20ms
+ 99.990%    2.50ms
+ 99.999%    3.00ms
+100.000%    3.10ms
+
+  Detailed Percentile spectrum:
+       Value   Percentile   TotalCount 1/(1-Percentile)
+
+       0.081     0.000000            1         1.00
+       0.198     0.500000       550000         2.00
+----------------------------------------------------------
+  1499000 requests in 30.00s, 1.83GB read
+Requests/sec:  49966.67
+Transfer/sec:     62.50MB
+`
+
+func TestParseWrk2(t *testing.T) {
+	m, err := parseWrk(wrk2Summary)
+	want := map[string]float64{"rps": 49966.67, "mean_us": 210.33, "p50_us": 198, "p99_us": 450, "p999_us": 1200, "errors": 0}
+	if err != nil {
+		t.Fatalf("parseWrk = %v, %v", m, err)
+	}
+	for k, v := range want {
+		if d := m[k] - v; d > 1e-6 || d < -1e-6 {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+}
