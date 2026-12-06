@@ -34,6 +34,13 @@ const (
 	wrk2MinSeconds = 20
 )
 
+// The total connections of the jobs that sweep the load of memcached and
+// nginx. With few connections a closed loop is bound by latency and leaves
+// the device CPU below saturation, and with many it reaches the knee. From 6
+// on, each is a multiple of the far end's 6 CPUs, so that every generator
+// thread runs.
+var connsSweep = []int{1, 2, 3, 6, 12, 24, 48, 96}
+
 // The fixed rates of the wrk2 jobs, in requests per second. For 1 KiB they
 // step from well below the guest's maximum of about 100,000 to past it and
 // below native's of about 115,000, and for 1 MiB they step up to the link's
@@ -78,6 +85,9 @@ func init() {
 				netBenchAppJobs = append(netBenchAppJobs, wrkJob(workers, size.name, size.bytes, close))
 			}
 		}
+	}
+	for _, conns := range connsSweep {
+		netBenchAppJobs = append(netBenchAppJobs, memtierConnsJob(conns), wrkConnsJob(conns))
 	}
 	for _, rate := range wrk2Rates1k {
 		netBenchAppJobs = append(netBenchAppJobs, wrk2Job("1k", 1<<10, rate))
@@ -232,22 +242,86 @@ func memtierJob(threads int) netBenchJob {
 			About:   fmt.Sprintf("memcached -t %d, memtier at its maximum rate, 1:10 sets to gets", threads),
 			Metrics: memtierKeysOut,
 		},
-		run:   netBenchMemtier,
+		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
+			return s.memtier(s.generatorThreads(), s.conns)
+		},
+		omits: true,
+		setup: memcachedSetup(threads),
+	}
+}
+
+// splitConns returns the generator threads and the connections of each for
+// conns connections in all: the most threads, up to one for each of the
+// far end's CPUs, that divide conns evenly, since memtier takes connections
+// for each thread and wrk divides them among its threads.
+func (s *netBenchSuite) splitConns(conns int) (threads, perThread int) {
+	for threads = min(conns, s.generatorThreads()); conns%threads != 0; threads-- {
+	}
+	return threads, conns / threads
+}
+
+func connsText(conns int) string {
+	if conns == 1 {
+		return "1 connection"
+	}
+	return fmt.Sprintf("%d connections", conns)
+}
+
+// memtierConnsJob runs memcached with 2 worker threads and memtier with
+// conns connections in all, each of which sends its next request when the
+// last is answered, with one set to ten gets.
+func memtierConnsJob(conns int) netBenchJob {
+	return netBenchJob{
+		Job: bench.Job{
+			Name:    fmt.Sprintf("memtier:memcached:t2-conns%d", conns),
+			About:   fmt.Sprintf("memcached -t 2, memtier with %s, 1:10 sets to gets", connsText(conns)),
+			Metrics: memtierKeysOut,
+		},
+		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
+			return s.memtier(s.splitConns(conns))
+		},
+		omits: true,
+		setup: memcachedSetup(2),
+	}
+}
+
+// wrkConnsJob runs nginx with 2 worker processes, serving a 1 KiB file over
+// connections that stay open, and wrk with conns connections in all, each of
+// which sends its next request when the last is answered.
+func wrkConnsJob(conns int) netBenchJob {
+	return netBenchJob{
+		Job: bench.Job{
+			Name:    fmt.Sprintf("wrk:http:w2-1k-conns%d", conns),
+			About:   fmt.Sprintf("nginx with 2 workers, wrk with %s for a 1k file", connsText(conns)),
+			Metrics: wrkKeysOut,
+		},
+		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
+			threads, perThread := s.splitConns(conns)
+			return s.wrk("wrk", "1k", threads, threads*perThread, nil)
+		},
 		omits: true,
 		setup: func(s *netBenchSuite, ns string) (func(), error) {
-			stop, err := s.startServer(ns, 11211, "memcached", "-u", "nobody", "-l", netHostAddr, "-p", "11211",
-				"-t", fmt.Sprint(threads), "-m", "1024", "-c", "4096")
-			if err != nil {
-				return nil, err
-			}
-			r := s.runPeer(5*time.Minute, append(memtierArgs(), "--ratio=1:0", "--key-pattern=P:P",
-				"--requests=allkeys", "-t", "1", "-c", "1")...)
-			if r.Code != 0 {
-				stop()
-				return nil, fmt.Errorf("filling memcached: memtier printed %q", strings.TrimSpace(r.Output()))
-			}
-			return stop, nil
+			return s.startNginx(ns, 2, "1k", 1<<10)
 		},
+	}
+}
+
+// memcachedSetup starts memcached with threads worker threads and fills it
+// with memtierKeys keys.
+func memcachedSetup(threads int) func(*netBenchSuite, string) (func(), error) {
+	return func(s *netBenchSuite, ns string) (func(), error) {
+		stop, err := s.startServer(ns, 11211, "memcached", "-u", "nobody", "-l", netHostAddr, "-p", "11211",
+			"-t", fmt.Sprint(threads), "-m", "1024", "-c", "4096")
+		if err != nil {
+			return nil, err
+		}
+		r := s.runPeer(5*time.Minute, append(memtierArgs(), "--ratio=1:0", "--key-pattern=P:P",
+			"--requests=allkeys", "-t", "1", "-c", "1")...)
+		if r.Code != 0 {
+			stop()
+			return nil, fmt.Errorf("filling memcached: memtier printed %q", strings.TrimSpace(r.Output()))
+		}
+		return stop, nil
 	}
 }
 
@@ -260,13 +334,14 @@ func memtierArgs() []string {
 		fmt.Sprintf("--key-maximum=%d", memtierKeys), "-d", fmt.Sprint(memtierValue), "--hide-histogram"}
 }
 
-// netBenchMemtier runs memtier for the -omit seconds of warm-up, whose
-// results it drops, and then for the -time seconds that it measures, with
-// its JSON summary next to the raw output file.
-func netBenchMemtier(s *netBenchSuite, ns string) (map[string]float64, error) {
+// memtier runs memtier with threads threads of perThread connections each
+// for the -omit seconds of warm-up, whose results it drops, and then for the
+// -time seconds that it measures, with its JSON summary next to the raw
+// output file.
+func (s *netBenchSuite) memtier(threads, perThread int) (map[string]float64, error) {
 	run := func(seconds int, extra ...string) harness.Result {
-		args := append(memtierArgs(), "--ratio=1:10", "--key-pattern=R:R", "-t", fmt.Sprint(s.generatorThreads()),
-			"-c", fmt.Sprint(s.conns), fmt.Sprintf("--test-time=%d", seconds))
+		args := append(memtierArgs(), "--ratio=1:10", "--key-pattern=R:R", "-t", fmt.Sprint(threads),
+			"-c", fmt.Sprint(perThread), fmt.Sprintf("--test-time=%d", seconds))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, append(args, extra...)...)
 	}
 	if s.omit > 0 {
@@ -347,7 +422,8 @@ func wrkJob(workers int, sizeName string, size int, close bool) netBenchJob {
 	return netBenchJob{
 		Job: bench.Job{Name: name, About: about, Metrics: wrkKeysOut},
 		run: func(s *netBenchSuite, ns string) (map[string]float64, error) {
-			return s.wrk("wrk", sizeName, extra)
+			n := s.generatorThreads()
+			return s.wrk("wrk", sizeName, n, n*s.conns, extra)
 		},
 		omits: true,
 		setup: func(s *netBenchSuite, ns string) (func(), error) {
@@ -411,11 +487,12 @@ http {
 	}, nil
 }
 
-// wrk runs wrk or wrk2, tool, for the -omit seconds of warm-up, whose
-// results it drops, and then for the -time seconds that it measures.
-func (s *netBenchSuite) wrk(tool, file string, extra []string) (map[string]float64, error) {
+// wrk runs wrk or wrk2, tool, with threads threads and conns connections in
+// all for the -omit seconds of warm-up, whose results it drops, and then for
+// the -time seconds that it measures.
+func (s *netBenchSuite) wrk(tool, file string, threads, conns int, extra []string) (map[string]float64, error) {
 	run := func(seconds int) harness.Result {
-		argv := append([]string{toolPath(tool), "-t", fmt.Sprint(s.generatorThreads()), "-c", fmt.Sprint(s.conns * s.generatorThreads()),
+		argv := append([]string{toolPath(tool), "-t", fmt.Sprint(threads), "-c", fmt.Sprint(conns),
 			"-d", fmt.Sprintf("%ds", seconds), "--latency"}, extra...)
 		argv = append(argv, fmt.Sprintf("http://%s/%s", netHostAddr, file))
 		return s.runPeer(time.Duration(seconds+60)*time.Second, argv...)
@@ -455,7 +532,8 @@ func wrk2Job(sizeName string, size, rate int) netBenchJob {
 			if gap := float64(s.generatorThreads()*s.conns) / float64(rate); gap > 1 {
 				return nil, fmt.Errorf("each connection would send every %.1f s, which wrk2 counts as timing out, so use fewer connections", gap)
 			}
-			m, err := s.wrk("wrk2", sizeName, []string{"-R", fmt.Sprint(rate)})
+			n := s.generatorThreads()
+			m, err := s.wrk("wrk2", sizeName, n, n*s.conns, []string{"-R", fmt.Sprint(rate)})
 			if err != nil {
 				return nil, err
 			}

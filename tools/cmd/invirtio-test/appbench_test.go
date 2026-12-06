@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"invirtio/internal/bench"
+)
 
 // memtierSummary has the shape of memtier 2.4.4's --json-out-file, as
 // run_stats.cpp writes it, cut to the fields that parseMemtier reads.
@@ -106,6 +110,16 @@ func TestParseWrk2(t *testing.T) {
 	for k, v := range want {
 		if d := m[k] - v; d > 1e-6 || d < -1e-6 {
 			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+}
+
+func TestSplitConns(t *testing.T) {
+	s := &netBenchSuite{opts: &bench.Options{}}
+	// Without pinned CPUs the far end counts as 2 CPUs.
+	for conns, want := range map[int][2]int{1: {1, 1}, 2: {2, 1}, 3: {1, 3}, 4: {2, 2}, 96: {2, 48}} {
+		if threads, per := s.splitConns(conns); threads != want[0] || per != want[1] {
+			t.Errorf("splitConns(%d) = %d, %d, want %d, %d", conns, threads, per, want[0], want[1])
 		}
 	}
 }
