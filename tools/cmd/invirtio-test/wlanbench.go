@@ -34,12 +34,20 @@ const (
 var wlanBenchTargets = []string{"native", "guest"}
 
 var wlanBenchJobs = []bench.Job{
-	{Name: "scan", About: "a scan with iw, before joining", Metrics: []string{"seconds", "bss"}},
-	{Name: "connect", About: "from the start of wpa_supplicant until it completes the connection", Metrics: []string{"seconds"}},
-	{Name: "upload", About: "iperf3 TCP to the server", Metrics: []string{"mbps", "retransmits"}},
-	{Name: "download", About: "iperf3 TCP from the server", Metrics: []string{"mbps", "retransmits"}},
-	{Name: "ping-idle", About: "50 pings of the server at 200 ms on an idle link", Metrics: []string{"avg_ms", "max_ms", "mdev_ms", "loss_pct"}},
-	{Name: "ping-load", About: "pings of the server at 200 ms during a download", Metrics: []string{"avg_ms", "max_ms", "mdev_ms", "loss_pct"}},
+	{Name: "iw:scan", About: "a scan with iw, before joining", Metrics: []string{"seconds", "bss"}},
+	{Name: "wpa_supplicant:connect", About: "from the start of wpa_supplicant until it completes the connection", Metrics: []string{"seconds"}},
+	{Name: "ping:idle", About: "50 pings of the server at 200 ms on an idle link", Metrics: []string{"avg_ms", "max_ms", "mdev_ms", "loss_pct"}},
+	{Name: "netperf:TCP_RR", About: "netperf TCP_RR with 1-byte messages", Metrics: netperfRRKeys},
+	{Name: "iperf3:tcp:tx", About: "iperf3 TCP to the server, one stream", Metrics: []string{"mbps", "retransmits"}},
+	{Name: "iperf3:tcp:rx", About: "iperf3 TCP from the server, one stream", Metrics: []string{"mbps", "retransmits"}},
+	{Name: "ping:load", About: "pings of the server at 200 ms during a download", Metrics: []string{"avg_ms", "max_ms", "mdev_ms", "loss_pct"}},
+}
+
+// wlanBenchOldNames maps the job names of older results to the current
+// ones, so that bench-wlan-summary still reads them.
+var wlanBenchOldNames = map[string]string{
+	"scan": "iw:scan", "connect": "wpa_supplicant:connect", "upload": "iperf3:tcp:tx",
+	"download": "iperf3:tcp:rx", "ping-idle": "ping:idle", "ping-load": "ping:load",
 }
 
 // wlanBenchUdhcpc is the script of the DHCP client in the namespace, which
@@ -65,6 +73,12 @@ type wlanBenchSuite struct {
 	omit     int
 	opts     *bench.Options
 	results  bench.Results
+	// count is set to count each run's cycles with perf stat.
+	count bool
+	// raw is the raw output file of the running job, and restart receives a
+	// signal when its command starts again.
+	raw     string
+	restart chan struct{}
 	// enabled is the card's guest for the guest target. guest is set to it
 	// while the target runs, and its memory is sampled between runs and
 	// its cgroup's CPU use is measured.
@@ -82,8 +96,8 @@ func cmdBenchWlan(args []string) error {
 usage: invirtio-test bench-wlan [options] -conf <wpa_supplicant.conf> -server <address> [<target>]
 
 Measure a WiFi card's throughput, latency, scan and connection time against
-an iperf3 server that is reached through the access point. The target is
-one of:
+iperf3 and netperf servers that are reached through the access point. The
+target is one of:
   native   the card on its host driver
   guest    the card driven by the guest that invirtio enable started, and
            exported to the host's virtio_wlan
@@ -101,18 +115,21 @@ delivered locally. There power save is turned off, the card scans once
 with iw, and it joins the network of -conf with wpa_supplicant and gets a
 lease with busybox udhcpc. The server is one of this host's addresses on
 the access point's uplink, where bench-wlan runs an iperf3 server on port
-5299 unless -no-server is given, or a host behind the access point that
-runs one. Each round then runs the jobs -reps times, each iperf3 run for
--time seconds after -omit seconds that it leaves out.
+5299 and netserver on its default port unless -no-server is given, or a
+host behind the access point that runs them. Each round then runs the jobs
+-reps times, each iperf3 and netperf run for -time seconds after -omit
+seconds that it leaves out.
 
-The benchmark's programs run on -app-cpus, and the iperf3 server on
--peer-cpus. The card's interrupts and the guest's VDUSE interrupts go to
--device-cpu, where the guest must be pinned, which enable's -irq-cpus and
--args cpu_pin= do. Each run records how many of the host's CPUs were busy
-and how many of each set's, and with the guest, how many CPUs the guest's
-cgroup took and how many DMA buffers it mapped each second. During the run,
-every CPU uses the performance governor, boost is as -boost says, and
-irqbalance is stopped.
+The benchmark's programs run on -app-cpus, and the servers on -peer-cpus.
+The card's interrupts and the guest's VDUSE interrupts go to -device-cpu,
+where the guest must be pinned, which enable's -irq-cpus and -args
+cpu_pin= do. Each run records, over the part that its job measures, how
+many of the host's CPUs were busy and how many of each set's, their cycles
+and instructions with -count, and with the guest, how many CPUs the
+guest's cgroup took, how many DMA buffers it mapped each second, and how
+long the thread of its CPU waited to run. During the run, every CPU uses
+the performance governor, boost is as -boost says, and irqbalance is
+stopped.
 
 With the guest, the results record the device's record and the guest's
 kernel, the peak memory of the guest's cgroup since the guest started, and
@@ -120,17 +137,19 @@ the most memory that the guest itself used between runs. Each round's
 VDUSE and DMA counters count from the guest's start, with their values at
 the start of the round under start_. The output directory gets results.json,
 runs.csv with one metric of one run on each line, the summary, which
-bench-wlan-summary prints again, and the logs. Run as root on the
-linux-host kernel, with iw, wpa_supplicant, iperf3 and busybox.
+bench-wlan-summary prints again, the logs, and in raw/ the commands and
+output of each run. Run as root on the linux-host kernel, with iw,
+wpa_supplicant, iperf3, netperf and busybox, and perf for -count.
 
 Jobs:`+wlanBenchJobList())
 	out := fs.String("out", filepath.Join(root, "build/bench-wlan"), "the output directory")
 	card := fs.String("device", "0000:06:00.0", "the PCI address of the card")
 	conf := fs.String("conf", "", "the wpa_supplicant configuration of the network")
-	server := fs.String("server", "", "the address of the iperf3 server")
-	noServer := fs.Bool("no-server", false, "use an iperf3 server that already runs")
+	server := fs.String("server", "", "the address of the iperf3 and netperf servers")
+	noServer := fs.Bool("no-server", false, "use iperf3 and netperf servers that already run")
 	seconds := fs.Int("time", 10, "the seconds that each iperf3 run measures")
-	omit := fs.Int("omit", 2, "the seconds at the start of each iperf3 run that it leaves out")
+	omit := fs.Int("omit", 2, "the seconds at the start of each iperf3 run, and before each netperf run, that it leaves out")
+	count := fs.Bool("count", false, "count the cycles and instructions of the CPU sets with perf stat during each run")
 	opts := bench.AddFlags(fs, 5, 2)
 	fs.Parse(args)
 	if fs.NArg() > 1 || (fs.NArg() == 1 && !slices.Contains(wlanBenchTargets, fs.Arg(0))) {
@@ -147,7 +166,10 @@ Jobs:`+wlanBenchJobList())
 	requireRoot()
 
 	s := &wlanBenchSuite{conf: *conf, server: *server, noServer: *noServer,
-		seconds: *seconds, omit: *omit, opts: opts}
+		seconds: *seconds, omit: *omit, opts: opts, count: *count}
+	if s.count && len(opts.Sets()) == 0 {
+		return errors.New("-count needs pinned CPUs")
+	}
 	var err error
 	if s.card, err = pci.NormalizeAddress(*card); err != nil {
 		return err
@@ -177,7 +199,14 @@ Jobs:`+wlanBenchJobList())
 	if err := harness.TeeOutput(filepath.Join(s.out, "bench.log")); err != nil {
 		return err
 	}
-	for _, tool := range []string{"iw", "wpa_supplicant", "wpa_cli", "iperf3", "busybox", "ping", "taskset", "ethtool"} {
+	tools := []string{"iw", "wpa_supplicant", "wpa_cli", "iperf3", "netperf", "busybox", "ping", "taskset", "ethtool"}
+	if !s.noServer {
+		tools = append(tools, "netserver")
+	}
+	if s.count {
+		tools = append(tools, "perf")
+	}
+	for _, tool := range tools {
 		if harness.Run("sh", "-c", "command -v "+tool).Code != 0 {
 			return fmt.Errorf("%s is not installed", tool)
 		}
@@ -271,7 +300,7 @@ func checkNative(addr string) error {
 func wlanBenchJobList() string {
 	var b strings.Builder
 	for _, j := range wlanBenchJobs {
-		fmt.Fprintf(&b, "\n  %-10s %s", j.Name, j.About)
+		fmt.Fprintf(&b, "\n  %-24s %s", j.Name, j.About)
 	}
 	return b.String()
 }
@@ -289,6 +318,8 @@ func (s *wlanBenchSuite) env() map[string]string {
 		s.enabled.Describe(env)
 	}
 	env["iperf3"] = strings.SplitN(harness.Run("iperf3", "--version").Stdout, "\n", 2)[0]
+	env["netperf"] = strings.TrimSpace(harness.Run("netperf", "-V").Stdout)
+	env["count"] = strconv.FormatBool(s.count)
 	env["wpa_supplicant"] = strings.TrimSpace(harness.Run("wpa_supplicant", "-v").Stdout)
 	return env
 }
@@ -447,27 +478,91 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 			return err
 		}
 		defer stop(server)
+		netserver, err := start("netserver.log", bench.Pin(s.opts.PeerCPUs, "netserver", "-D", "-L", s.server)...)
+		if err != nil {
+			return err
+		}
+		defer stop(netserver)
 	}
 
-	// runJob runs one repetition of a job with its CPU use and the guest's
-	// DMA mappings.
-	runJob := func(job string, rep int, run func() (map[string]float64, error)) error {
+	// runJob runs one repetition of a job, and measures its CPU use, its
+	// cycles with -count, and the guest's DMA mappings and scheduling from
+	// delay after its start, which leaves out what the job leaves out. Its
+	// commands and their output go to raw/.
+	runJob := func(job string, rep int, delay time.Duration, run func() (map[string]float64, error)) error {
 		if s.ctx.Err() != nil {
 			return errors.New("stopped by a signal")
 		}
+		s.raw = filepath.Join(s.out, "raw", fmt.Sprintf("%s-%s-%d-%d.txt", job, in.Target, in.Round, rep))
+		if err := os.Remove(s.raw); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+		}
+		type result struct {
+			m   map[string]float64
+			err error
+		}
+		done := make(chan result, 1)
+		// A command that starts again, such as an iperf3 client that the
+		// server refused, signals restart, and its warm-up starts again.
+		restart := make(chan struct{}, 8)
+		s.restart = restart
+		go func() {
+			m, err := run()
+			done <- result{m, err}
+		}()
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+		warmup:
+			for {
+				select {
+				case r := <-done:
+					timer.Stop()
+					if r.err == nil {
+						r.err = errors.New("it ended within its warm-up")
+					}
+					return fmt.Errorf("%s: %v", job, r.err)
+				case <-restart:
+					timer.Reset(delay)
+				case <-timer.C:
+					break warmup
+				}
+			}
+		}
 		var dma0 map[string]int64
+		var cgroup string
+		vcpu := 0
+		gstart := time.Now()
 		if s.guest != nil {
 			dma0 = s.guest.DMACounters()
-		}
-		start := time.Now()
-		var cgroup string
-		if s.guest != nil {
 			cgroup = s.guest.Cgroup
+			vcpu = s.guest.VCPUThread()
 		}
+		var counter *bench.Counter
+		var cerr error
+		if s.count {
+			out := filepath.Join(s.out, fmt.Sprintf("perf-stat-%s-%s-%d-%d.csv", job, in.Target, in.Round, rep))
+			counter, cerr = bench.StartCounter(s.ctx, s.opts.Sets(), out)
+		}
+		sched0 := harness.SchedStats(vcpu)
+		start := time.Now()
 		meter := bench.StartMeter(s.opts.Sets(), cgroup)
-		m, err := run()
+		r := <-done
+		m, err := r.m, r.err
 		cpu := meter.Stop()
+		sched1 := harness.SchedStats(vcpu)
 		elapsed := time.Since(start)
+		if cerr != nil && err == nil {
+			err = cerr
+		}
+		if counter != nil {
+			cycles, cerr := counter.Stop(elapsed)
+			if cerr != nil && err == nil {
+				err = cerr
+			}
+			for k, v := range cycles {
+				cpu[k] = v
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %v", job, err)
 		}
@@ -475,7 +570,10 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 			m[k] = v
 		}
 		if s.guest != nil {
-			for k, v := range bench.DMARates(dma0, s.guest.DMACounters(), elapsed) {
+			for k, v := range bench.DMARates(dma0, s.guest.DMACounters(), time.Since(gstart)) {
+				m[k] = v
+			}
+			for k, v := range bench.SchedRates(sched0, sched1, elapsed) {
 				m[k] = v
 			}
 		}
@@ -488,7 +586,7 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 		return nil
 	}
 
-	err := runJob("scan", 1, func() (map[string]float64, error) {
+	err := runJob("iw:scan", 1, 0, func() (map[string]float64, error) {
 		argv := app("iw", "dev", net, "scan")
 		t0 := time.Now()
 		r := harness.RunContext(s.ctx, dir, time.Minute, argv[0], argv[1:]...)
@@ -515,7 +613,7 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 		return err
 	}
 	var wpa *exec.Cmd
-	err = runJob("connect", 1, func() (map[string]float64, error) {
+	err = runJob("wpa_supplicant:connect", 1, 0, func() (map[string]float64, error) {
 		t0 := time.Now()
 		var err error
 		if wpa, err = start("wpa_supplicant.log", app("wpa_supplicant", "-i", net, "-D", "nl80211", "-c", conf)...); err != nil {
@@ -559,13 +657,17 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 	ping := func(count int) (map[string]float64, error) {
 		argv := app("ping", "-q", "-c", fmt.Sprint(count), "-i", "0.2", "-W", "2", s.server)
 		r := harness.RunContext(s.ctx, dir, time.Duration(count)*time.Second+time.Minute, argv[0], argv[1:]...)
+		if err := appendRaw(s.raw, argv, r); err != nil {
+			fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+		}
 		p, ok := harness.ParsePing(r.Output())
 		if !ok {
 			return nil, fmt.Errorf("ping printed %q", strings.TrimSpace(r.Output()))
 		}
 		return map[string]float64{"avg_ms": p.Avg, "max_ms": p.Max, "mdev_ms": p.Mdev, "loss_pct": p.Loss}, nil
 	}
-	iperf := func(ctx context.Context, reverse bool) (map[string]float64, error) {
+	// iperf signals restart, if it is not nil, before each new attempt.
+	iperf := func(ctx context.Context, reverse bool, restart chan<- struct{}) (map[string]float64, error) {
 		argv := app("iperf3", "-c", s.server, "-p", fmt.Sprint(wlanBenchPort), "-t", fmt.Sprint(s.seconds),
 			"-O", fmt.Sprint(s.omit), "-J")
 		if reverse {
@@ -578,32 +680,62 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 		// closing.
 		for i := 0; i < 5; i++ {
 			r := harness.RunContext(ctx, dir, time.Duration(s.seconds+s.omit+60)*time.Second, argv[0], argv[1:]...)
+			if err := appendRaw(s.raw, argv, r); err != nil {
+				fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+			}
 			if res, err = harness.ParseIperf(r.Stdout); err == nil || !iperfNotReady(err) {
 				break
 			}
 			time.Sleep(time.Second)
+			select {
+			case restart <- struct{}{}:
+			default:
+			}
 		}
 		if err != nil {
 			return nil, err
 		}
 		return map[string]float64{"mbps": res.ReceivedBPS / 1e6, "retransmits": float64(res.Retransmits)}, nil
 	}
+	// netperf runs for the -omit seconds of warm-up, whose results it drops,
+	// and then for the -time seconds that it measures.
+	rr := func() (map[string]float64, error) {
+		run := func(seconds int) (map[string]float64, error) {
+			argv := app("netperf", "-H", s.server, "-t", "TCP_RR", "-l", fmt.Sprint(seconds), "-P", "0",
+				"--", "-r", "1,1", "-o", netperfRROutput)
+			r := harness.RunContext(s.ctx, dir, time.Duration(seconds+60)*time.Second, argv[0], argv[1:]...)
+			if err := appendRaw(s.raw, argv, r); err != nil {
+				fmt.Fprintf(os.Stderr, "invirtio-test: saving raw output: %v\n", err)
+			}
+			return parseNetperf(r.Stdout, r.Output())
+		}
+		if s.omit > 0 {
+			if _, err := run(s.omit); err != nil {
+				return nil, fmt.Errorf("warm-up: %v", err)
+			}
+		}
+		return run(s.seconds)
+	}
+	omit := time.Duration(s.omit) * time.Second
 	for rep := 1; rep <= s.opts.Reps; rep++ {
-		if err := runJob("ping-idle", rep, func() (map[string]float64, error) { return ping(50) }); err != nil {
+		if err := runJob("ping:idle", rep, 0, func() (map[string]float64, error) { return ping(50) }); err != nil {
 			return err
 		}
-		if err := runJob("upload", rep, func() (map[string]float64, error) { return iperf(s.ctx, false) }); err != nil {
+		if err := runJob("netperf:TCP_RR", rep, omit, rr); err != nil {
 			return err
 		}
-		if err := runJob("download", rep, func() (map[string]float64, error) { return iperf(s.ctx, true) }); err != nil {
+		if err := runJob("iperf3:tcp:tx", rep, omit, func() (map[string]float64, error) { return iperf(s.ctx, false, s.restart) }); err != nil {
+			return err
+		}
+		if err := runJob("iperf3:tcp:rx", rep, omit, func() (map[string]float64, error) { return iperf(s.ctx, true, s.restart) }); err != nil {
 			return err
 		}
 		// The round trips under load are measured during one more download.
-		err := runJob("ping-load", rep, func() (map[string]float64, error) {
+		err := runJob("ping:load", rep, omit+time.Second, func() (map[string]float64, error) {
 			ctx, cancel := context.WithCancel(s.ctx)
 			done := make(chan struct{})
 			go func() {
-				iperf(ctx, true)
+				iperf(ctx, true, nil)
 				close(done)
 			}()
 			time.Sleep(time.Duration(s.omit+1) * time.Second)
@@ -640,6 +772,11 @@ Print the summary of a bench-wlan run from its results.json.`)
 	r, err := bench.Load(fs.Arg(0))
 	if err != nil {
 		return err
+	}
+	for i, run := range r.Runs {
+		if name, ok := wlanBenchOldNames[run.Job]; ok {
+			r.Runs[i].Job = name
+		}
 	}
 	fmt.Print(wlanBenchSummary(r))
 	return nil

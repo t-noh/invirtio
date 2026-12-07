@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -681,9 +682,14 @@ func (s *netBenchSuite) run(ns string, timeout time.Duration, argv ...string) ha
 	return r
 }
 
+// rawMu serializes appendRaw, which concurrent commands of one job call.
+var rawMu sync.Mutex
+
 // appendRaw appends a command line, its exit code and its output to the
 // file path.
 func appendRaw(path string, argv []string, r harness.Result) error {
+	rawMu.Lock()
+	defer rawMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
