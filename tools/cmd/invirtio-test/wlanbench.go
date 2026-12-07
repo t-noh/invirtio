@@ -573,10 +573,12 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 		}
 		var res harness.Iperf
 		var err error
-		// The server stops listening for a moment between runs.
+		// The server stops listening for a moment between runs, so a client
+		// that connects then is refused, or reset if the old socket is still
+		// closing.
 		for i := 0; i < 5; i++ {
 			r := harness.RunContext(ctx, dir, time.Duration(s.seconds+s.omit+60)*time.Second, argv[0], argv[1:]...)
-			if res, err = harness.ParseIperf(r.Stdout); err == nil || !strings.Contains(err.Error(), "refused") {
+			if res, err = harness.ParseIperf(r.Stdout); err == nil || !iperfNotReady(err) {
 				break
 			}
 			time.Sleep(time.Second)
@@ -615,6 +617,14 @@ func (s *wlanBenchSuite) measure(in *bench.Instance, phy, net string) error {
 		}
 	}
 	return nil
+}
+
+// iperfNotReady reports whether an iperf3 client failed because the server
+// was not listening when it connected.
+func iperfNotReady(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "refused") ||
+		strings.Contains(msg, "unable to receive control message") && strings.Contains(msg, "reset by peer")
 }
 
 func cmdBenchWlanSummary(args []string) error {

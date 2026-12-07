@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -55,5 +56,17 @@ BSS 02:00:00:00:02:00(on wlan5)
 	}
 	if bandOf(2412) != "2g" || bandOf(5180) != "5g" || bandOf(5955) != "6g" {
 		t.Error("bandOf")
+	}
+}
+
+func TestIperfNotReady(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"unable to connect to server - server may have stopped running or use a different port, firewall issue, etc.: Connection refused":        true,
+		"unable to receive control message - port may not be available, the other side may have stopped running, etc.: Connection reset by peer": true,
+		"error - unable to send control message: Broken pipe":                                                                                    false,
+	} {
+		if got := iperfNotReady(errors.New(msg)); got != want {
+			t.Errorf("iperfNotReady(%q) = %v", msg, got)
+		}
 	}
 }
