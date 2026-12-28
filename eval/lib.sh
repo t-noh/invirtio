@@ -222,13 +222,23 @@ record_field() {
     jq -r ".$1 // \"\" | if type == \"array\" then join(\" \") else . end" "$GUEST_RECORD"
 }
 
-# Sets, for a guest configuration, HELPER_CPUS, the CPUs of the guest's helper threads and of the
-# service's other processes, and AUX_CPUS, the CPUs that bench-net records
-# as cpu_aux. The guest's CPU and its user-space stubs always run on the
+# Sets, for a guest configuration, PLACEMENT, its name without -idlepoll,
+# HELPER_CPUS, the CPUs of the guest's helper threads and of the service's
+# other processes, AUX_CPUS, the CPUs that bench-net records as cpu_aux,
+# and POLL_ARGS. The guest's CPU and its user-space stubs always run on the
 # device CPU. In guest the rest of the service runs there too, in guest-aux
 # it runs on AUX_CPU, and guest-unpinned leaves it as invirtio enable does.
+# A configuration with -idlepoll after its name, such as
+# guest-aux-idlepoll, places the same way, and POLL_ARGS gives its guest
+# idle_poll=IDLE_POLL, so that its idle guest CPU polls for interrupts for
+# that many microseconds before it sleeps.
 guest_variant() {
-    case $1 in
+    PLACEMENT=${1%-idlepoll}
+    POLL_ARGS=
+    if [ "$PLACEMENT" != "$1" ]; then
+        POLL_ARGS=idle_poll=$IDLE_POLL
+    fi
+    case $PLACEMENT in
     guest) HELPER_CPUS=$DEVICE_CPU AUX_CPUS= ;;
     guest-aux) HELPER_CPUS=$AUX_CPU AUX_CPUS=$AUX_CPU ;;
     guest-unpinned) HELPER_CPUS= AUX_CPUS= ;;
@@ -242,7 +252,7 @@ guest_args() {
     local extra
     guest_variant "$1"
     read -ra extra <<<"$GUEST_ARGS"
-    echo cpu_pin="$DEVICE_CPU" ${HELPER_CPUS:+helper_pin="$HELPER_CPUS"} "${extra[@]}"
+    echo cpu_pin="$DEVICE_CPU" ${HELPER_CPUS:+helper_pin="$HELPER_CPUS"} $POLL_ARGS "${extra[@]}"
 }
 
 # Prints, for each thread in the guest's service, its role and the CPUs that

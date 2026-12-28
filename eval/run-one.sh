@@ -5,8 +5,9 @@
 # it into <dir>/snapshot, compares the snapshot with the first one of the
 # configuration and, once, with native's first, runs bench-net into <dir>, and
 # tears the configuration down. With RUN_PERF, bench-net also profiles the
-# device CPU during the jobs that it names, and once the guest has exited,
-# which perf needs to find its symbols, each profile gets its reports.
+# device CPU, and the aux CPU where the configuration has one, during the
+# jobs that it names, and once the guest has exited, which perf needs to
+# find its symbols, each profile gets its reports.
 # <top> is the run's results directory. It fails, and leaves the
 # configuration up, at the first step that fails.
 . "$(dirname "$0")/lib.sh"

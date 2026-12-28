@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"invirtio/internal/bench"
 	"invirtio/internal/harness"
 )
 
@@ -26,5 +27,17 @@ func TestAppendRaw(t *testing.T) {
 	want := "$ netperf -l 2\n# exit 0\nwarm\n\n$ netperf -l 10\n# exit 1\nout\n# stderr\nerr\n\n"
 	if err != nil || string(b) != want {
 		t.Errorf("raw file = %q, %v, want %q", b, err, want)
+	}
+}
+
+func TestProfileCPUs(t *testing.T) {
+	for _, c := range []struct{ device, aux, want string }{
+		{"4", "", "4"},
+		{"4", "3", "4,3"},
+		{"", "", ""},
+	} {
+		if got := profileCPUs(&bench.Options{DeviceCPU: c.device, AuxCPUs: c.aux}); got != c.want {
+			t.Errorf("profileCPUs(device %q, aux %q) = %q, want %q", c.device, c.aux, got, c.want)
+		}
 	}
 }

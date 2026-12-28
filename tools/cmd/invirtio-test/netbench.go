@@ -157,13 +157,14 @@ kernel, the peak memory of the guest's cgroup since the guest started, and
 the most memory that the guest itself used between jobs. Each round's
 VDUSE and DMA counters count from the guest's start, with their values at
 the start of the round under start_. With -perf, perf records the device
-CPU, or every CPU without pinning, during each run of the matching jobs,
-after the omitted seconds, into
+CPU and the -aux-cpus, or every CPU without pinning, during each run of
+the matching jobs, after the omitted seconds, into
 perf-<job>-<target>-<round>-<rep>.data in the output directory. Its
 messages go to .data.log. Reports by symbol go to .data.txt and by command
 and object to .data.dso.txt, at the end of a native run, and for the
 guest, which perf needs to have exited to find its symbols, with
-bench-perf-report once the device is disabled. The output
+bench-perf-report once the device is disabled. The reports cover every
+recorded CPU, and perf report -C restricts a report to one CPU. The output
 directory gets results.json, runs.csv with one metric of one run on each
 line, the summary, which bench-net-summary prints again, and in raw/ the
 commands and output of each run. Run as root
@@ -175,7 +176,7 @@ Jobs:`+netBenchJobList())
 	seconds := fs.Int("time", 10, "the seconds that each throughput and request/response job measures")
 	omit := fs.Int("omit", 2, "the seconds at the start of each throughput job, and before each request/response job, that it leaves out")
 	mtu := fs.Int("mtu", 1500, "the MTU of both ports")
-	perfJob := fs.String("perf", "", "profile the device CPU with perf during the jobs whose names contain this string")
+	perfJob := fs.String("perf", "", "profile the device CPU and the -aux-cpus with perf during the jobs whose names contain this string")
 	count := fs.Bool("count", false, "count the cycles and instructions of the CPU sets with perf stat during each run")
 	conns := fs.Int("conns-per-thread", 16, "the connections of each thread of memtier and wrk, which run a thread on each of the far end's CPUs")
 	jobs := fs.String("jobs", "", "run only the jobs whose names contain this string")
@@ -308,6 +309,15 @@ Jobs:`+netBenchJobList())
 	summary := s.results.Summary(netBenchJobDefs())
 	fmt.Print(summary)
 	return os.WriteFile(filepath.Join(s.out, "summary.txt"), []byte(summary), 0644)
+}
+
+// profileCPUs returns the CPUs that perf records for -perf, the device CPU
+// and the aux CPUs, or "" for every CPU without pinning.
+func profileCPUs(o *bench.Options) string {
+	if o.AuxCPUs == "" {
+		return o.DeviceCPU
+	}
+	return o.DeviceCPU + "," + o.AuxCPUs
 }
 
 func netBenchJobList() string {
@@ -568,7 +578,7 @@ func (s *netBenchSuite) runRep(in *bench.Instance, ns string, j netBenchJob, rep
 	if s.perfJob != "" && strings.Contains(j.Name, s.perfJob) {
 		data := filepath.Join(s.out, fmt.Sprintf("perf-%s-%s-%d-%d.data", j.Name, in.Target, in.Round, rep))
 		var err error
-		prof, err = bench.StartProfile(s.ctx, s.opts.DeviceCPU, data, delay,
+		prof, err = bench.StartProfile(s.ctx, profileCPUs(s.opts), data, delay,
 			time.Duration(s.seconds+60)*time.Second)
 		if err != nil {
 			return fmt.Errorf("%s: %v", j.Name, err)

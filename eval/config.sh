@@ -6,9 +6,10 @@
 # guest-aux and guest-unpinned, port 0 is driven by its guest and exported
 # to the host's virtio_net. They differ in where the guest's helper
 # threads, the launcher and the supervisor run, as guest_variant in lib.sh
-# describes. A guest that is already enabled is kept, and the self-check
-# fails if its settings differ from the configuration's. Teardown leaves
-# port 0 on the host's native driver.
+# describes, and each has a variant with -idlepoll after its name, whose
+# idle guest CPU polls before it sleeps. A guest that is already enabled
+# is kept, and the self-check fails if its settings differ from the
+# configuration's. Teardown leaves port 0 on the host's native driver.
 . "$(dirname "$0")/lib.sh"
 need_root
 [ $# -eq 2 ] || die "usage: config.sh setup|teardown <config>"
@@ -42,7 +43,7 @@ setup_guest() {
         fi
         "$INVIRTIO" enable "${args[@]}" "$PORT0"
     fi
-    case $config in
+    case $PLACEMENT in
     guest)
         systemctl set-property --runtime "$GUEST_UNIT" AllowedCPUs="$DEVICE_CPU"
         ;;
