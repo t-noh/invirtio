@@ -7,15 +7,15 @@
 # to the host's virtio_net. They differ in where the guest's helper
 # threads, the launcher and the supervisor run, as guest_variant in lib.sh
 # describes, and each has a variant with -idlepoll after its name, whose
-# idle guest CPU polls before it sleeps. A guest that is already enabled
-# is kept, and the self-check fails if its settings differ from the
+# idle guest CPU polls before it sleeps, and one with -b at the end of its
+# name, which runs the guest in GUEST_BUILD_B. A guest that is already
+# enabled is kept, and the self-check fails if its settings differ from the
 # configuration's. Teardown leaves port 0 on the host's native driver.
 . "$(dirname "$0")/lib.sh"
 need_root
 [ $# -eq 2 ] || die "usage: config.sh setup|teardown <config>"
 action=$1
 config=$2
-[ "$config" = native ] || guest_variant "$config"
 
 setup_native() {
     [ -x "$INVIRTIO_TEST" ] || die "$INVIRTIO_TEST is not built, run make -C tools"
@@ -40,6 +40,9 @@ setup_guest() {
         fi
         if [ -n "$GUEST_OPTIONS" ]; then
             args+=(-options "$GUEST_OPTIONS")
+        fi
+        if [ -n "$BUILD" ]; then
+            args+=(-guest "$BUILD")
         fi
         "$INVIRTIO" enable "${args[@]}" "$PORT0"
     fi
@@ -83,6 +86,7 @@ setup)
     if [ "$config" = native ]; then
         setup_native
     else
+        guest_variant "$config"
         setup_guest
     fi
     self_check "$config"

@@ -53,7 +53,15 @@ for opt in i l g c k; do
 done
 snap peer-priv-flags ethtool --show-priv-flags "$peer"
 snap knobs cat "${KNOBS:-$EVAL_DIR/knobs.env}"
-snap guest-files sha256sum /usr/lib/invirtio/linux /usr/lib/invirtio/modules.builtin.modinfo /usr/lib/invirtio/initramfs.cpio
+build=
+if [ "$config" != native ]; then
+    build=$(record_field guest)
+fi
+if [ -n "$build" ]; then
+    snap guest-files sha256sum "$build/linux" "$build/modules.builtin.modinfo" "$build/initramfs/initramfs.cpio"
+else
+    snap guest-files sha256sum /usr/lib/invirtio/linux /usr/lib/invirtio/modules.builtin.modinfo /usr/lib/invirtio/initramfs.cpio
+fi
 snap tools sh -c "netperf -V; iperf3 --version | head -n1; ethtool --version; sockperf --version 2>&1 | head -n1"
 snap commits sh -c "for d in '$REPO' '$REPO/linux-uml/linux' '$REPO/linux-host/linux'; do
     git -c safe.directory='*' -C \"\$d\" log -1 --format='%h %s' || true
