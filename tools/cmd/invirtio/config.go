@@ -62,6 +62,16 @@ func guestFiles(typ string) (kernel, initrd, modinfo string) {
 	return guestPath, initrdPath, modinfoPath
 }
 
+// deviceGuestFiles returns the guest files of a device, from its guest's
+// build directory if it has one.
+func deviceGuestFiles(dev *record.Device) (kernel, initrd, modinfo string) {
+	if dev.Guest == "" {
+		return guestFiles(dev.Type)
+	}
+	return filepath.Join(dev.Guest, "linux"), filepath.Join(dev.Guest, "initramfs", "initramfs.cpio"),
+		filepath.Join(dev.Guest, "modules.builtin.modinfo")
+}
+
 // defaultName names a device after its type and address, so that two ports
 // of one card get different names.
 func defaultName(typ, addr string) string {

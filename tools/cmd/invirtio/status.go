@@ -98,12 +98,15 @@ func showDevice(name string, dev *record.Device, level int) {
 	if len(dev.Args) > 0 {
 		row("guest arguments", strings.Join(dev.Args, " "))
 	}
+	if dev.Guest != "" {
+		row("guest build", dev.Guest)
+	}
 	host := pci.Driver(dev.Address)
 	if host == "" {
 		host = "none"
 	}
 	row("host driver", host)
-	_, _, modinfo := guestFiles(dev.Type)
+	_, _, modinfo := deviceGuestFiles(dev)
 	if drv, err := pci.GuestDriver(dev.Address, modinfo); err == nil {
 		row("guest driver", drv)
 	} else {

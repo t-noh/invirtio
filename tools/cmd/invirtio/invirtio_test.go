@@ -335,3 +335,32 @@ func TestMemory(t *testing.T) {
 		t.Errorf("guestMemory = %q, want %q", got, want)
 	}
 }
+
+func TestGuestArgsBuild(t *testing.T) {
+	dev := &record.Device{Address: "0000:05:00.0", Type: "net", Guest: "/src/linux-uml/build-invirtio"}
+	got := strings.Join(guestArgs("net-05-00-0", dev, ""), " ")
+	want := "-u invirtio -b -d 0000:05:00.0 -i /src/linux-uml/build-invirtio/initramfs/initramfs.cpio " +
+		"-s /run/invirtio/net-05-00-0.mconsole -t 30 " +
+		"-e net,net-05-00-0,log=/run/invirtio/net-05-00-0/inflight -l 1024 " +
+		"/src/linux-uml/build-invirtio/linux mem=256M vduse_guest.device=net,net-05-00-0"
+	if got != want {
+		t.Errorf("guestArgs =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestDeviceGuestFiles(t *testing.T) {
+	for _, c := range []struct {
+		dev  record.Device
+		want string
+	}{
+		{record.Device{Type: "net"}, "/usr/lib/invirtio/linux /usr/lib/invirtio/initramfs.cpio /usr/lib/invirtio/modules.builtin.modinfo"},
+		{record.Device{Type: "gpu"}, "/usr/lib/invirtio/linux-gpu /usr/lib/invirtio/initramfs-gpu.cpio /usr/lib/invirtio/modules-gpu.builtin.modinfo"},
+		{record.Device{Type: "net", Guest: "/b"}, "/b/linux /b/initramfs/initramfs.cpio /b/modules.builtin.modinfo"},
+		{record.Device{Type: "gpu", Guest: "/b"}, "/b/linux /b/initramfs/initramfs.cpio /b/modules.builtin.modinfo"},
+	} {
+		kernel, initrd, modinfo := deviceGuestFiles(&c.dev)
+		if got := kernel + " " + initrd + " " + modinfo; got != c.want {
+			t.Errorf("deviceGuestFiles(%s, %q) = %s, want %s", c.dev.Type, c.dev.Guest, got, c.want)
+		}
+	}
+}

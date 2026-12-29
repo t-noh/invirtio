@@ -6,7 +6,8 @@
 //	invirtio install [-n] [-y] -guest <build dir> [-initramfs <file>] [-launcher <file>] [-gpu-guest <build dir>]
 //	invirtio uninstall [-n] [-y]
 //	invirtio enable [-n] [-y] [-name <name>] [-memory <size>] [-memory-max <size>] [-options <list>]
-//	                [-args <args>] [-irq-cpus <cpus>] [-rom <file>] [-mesa <prefix>] <pci address>
+//	                [-args <args>] [-irq-cpus <cpus>] [-rom <file>] [-mesa <prefix>] [-guest <build dir>]
+//	                <pci address>
 //	invirtio disable [-n] [-y] <name | pci address>
 //	invirtio list
 //	invirtio status [-v | -vv] [<name>]

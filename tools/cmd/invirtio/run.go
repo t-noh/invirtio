@@ -47,8 +47,11 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	kernel, _, _ := guestFiles(dev.Type)
+	kernel, _, _ := deviceGuestFiles(dev)
 	if _, err := os.Stat(kernel); err != nil {
+		if dev.Guest != "" {
+			return fmt.Errorf("the guest build %s has no kernel: %v", dev.Guest, err)
+		}
 		return fmt.Errorf("the guest of a %s device is not installed, run invirtio install", dev.Type)
 	}
 	return supervise(name, dev)
@@ -67,7 +70,7 @@ func modules(typ string) []string {
 }
 
 func guestArgs(name string, dev *record.Device, cgroup string) []string {
-	kernel, initrd, _ := guestFiles(dev.Type)
+	kernel, initrd, _ := deviceGuestFiles(dev)
 	device := dev.Address
 	if dev.ROM != "" {
 		device += ",rom=" + dev.ROM

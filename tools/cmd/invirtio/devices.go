@@ -33,12 +33,13 @@ func cmdEnable(args []string) error {
 	irqCPUs := fs.String("irq-cpus", "", "the host CPUs that the device's interrupts go to, such as 4")
 	rom := fs.String("rom", "", "for a GPU, the expansion ROM image that its guest sees, such as the VBIOS of an APU")
 	mesa := fs.String("mesa", defaultMesaDir, "for a GPU, the Mesa prefix that graphical sessions take, which scripts/mesa-build.sh builds")
+	guest := fs.String("guest", "", "the build directory of a guest to run in place of the installed one, with linux, modules.builtin.modinfo and initramfs/initramfs.cpio, whose owner then controls the guest")
 	dry := fs.Bool("n", false, "show the commands of each stage without running them")
 	yes := fs.Bool("y", false, "run each stage without waiting for Enter")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: invirtio enable [-n] [-y] [-name <name>] [-memory <size>] [-memory-max <size>]\n"+
 			"                       [-options <list>] [-args <args>] [-irq-cpus <cpus>] [-rom <file>]\n"+
-			"                       [-mesa <prefix>] <pci address>\n\n"+
+			"                       [-mesa <prefix>] [-guest <build dir>] <pci address>\n\n"+
 			"Run the device's driver in a guest until the device is disabled or the host\n"+
 			"reboots, and export the device to the host as a virtio device. The host's\n"+
 			"own driver lets go of it. A GPU's guest shows the host's display manager on\n"+
@@ -62,8 +63,29 @@ func cmdEnable(args []string) error {
 	if err != nil {
 		return err
 	}
-	kernel, _, modinfo := guestFiles(typ)
-	if _, err := os.Stat(kernel); err != nil {
+	dev := &record.Device{Address: addr, Type: typ, Memory: *memory, IRQCPUs: *irqCPUs,
+		Args: strings.Fields(*guestArgs)}
+	if *guest != "" {
+		if dev.Guest, err = filepath.Abs(*guest); err != nil {
+			return err
+		}
+		if _, err := os.Stat(launcherPath); err != nil {
+			return errors.New("InvirtIO is not installed, run invirtio install")
+		}
+	}
+	kernel, initrd, modinfo := deviceGuestFiles(dev)
+	if dev.Guest != "" {
+		for _, f := range []string{kernel, initrd, modinfo} {
+			fi, err := os.Stat(f)
+			if err != nil {
+				return fmt.Errorf("%s is not a guest build directory: %v", dev.Guest, err)
+			}
+			// The launcher runs the kernel as the guest's user.
+			if f == kernel && fi.Mode()&0o001 == 0 {
+				return fmt.Errorf("%s is not executable by %s", kernel, guestUser)
+			}
+		}
+	} else if _, err := os.Stat(kernel); err != nil {
 		if typ == "gpu" {
 			return errors.New("the guest of GPUs is not installed, run invirtio install with -gpu-guest")
 		}
@@ -107,8 +129,6 @@ func cmdEnable(args []string) error {
 	if err := pci.CheckGroup(addr); err != nil {
 		return err
 	}
-	dev := &record.Device{Address: addr, Type: typ, Memory: *memory, IRQCPUs: *irqCPUs,
-		Args: strings.Fields(*guestArgs)}
 	if *memory != "" {
 		if _, err := record.ParseSize(*memory); err != nil {
 			return err

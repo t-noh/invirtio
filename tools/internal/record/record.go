@@ -50,6 +50,11 @@ type Device struct {
 	// Mesa is the Mesa prefix that graphical sessions take while a GPU's
 	// guest shows the display manager.
 	Mesa string `json:"mesa,omitempty"`
+	// Guest, if set, is the build directory of a guest that runs in place of
+	// the installed one, with linux, modules.builtin.modinfo and
+	// initramfs/initramfs.cpio. The launcher opens its files as root, so the
+	// directory's owner controls the guest.
+	Guest string `json:"guest,omitempty"`
 }
 
 var defaultMemory = map[string]string{
