@@ -256,7 +256,7 @@ func TestDisableDryRun(t *testing.T) {
 
 func TestDisableDryRunProgram(t *testing.T) {
 	stages := disablePlan("gpu-01-00-0", &record.Device{Address: "0000:01:00.0", Type: "gpu",
-		Program: "/run/invirtio/gpu-01-00-0.invirtio"})
+		Program: "/run/invirtio/gpu-01-00-0.program/invirtio"})
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -272,8 +272,10 @@ func TestDisableDryRunProgram(t *testing.T) {
 	var out bytes.Buffer
 	out.ReadFrom(r)
 	for _, want := range []string{
-		"/run/invirtio/gpu-01-00-0.invirtio display off gpu-01-00-0",
-		"$ rm -f /run/invirtio/gpu-01-00-0.invirtio",
+		"/run/invirtio/gpu-01-00-0.program/invirtio display off gpu-01-00-0",
+		"$ rm -f /run/invirtio/gpu-01-00-0.program/invirtio",
+		"$ umount /run/invirtio/gpu-01-00-0.program",
+		"$ rmdir /run/invirtio/gpu-01-00-0.program",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the dry run lacks %q:\n%s", want, out.String())

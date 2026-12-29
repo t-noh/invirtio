@@ -19,6 +19,10 @@ const (
 	// services. The size is just above the largest log that the launcher
 	// lets the guest lay out.
 	logTmpfsOptions = "size=33m,nr_inodes=8,mode=0700"
+
+	// A copy of a program other than the installed one, which a device's
+	// services run, is on a tmpfs of its own that allows exec.
+	programTmpfsOptions = "size=64m,nr_inodes=8,mode=0755"
 )
 
 // The legacy service, udev rule and device list started guests at boot, and
@@ -94,4 +98,5 @@ func logDir(name string) string      { return filepath.Join(runDir, name) }
 func logPath(name string) string     { return filepath.Join(logDir(name), "inflight") }
 func consolePath(name string) string { return filepath.Join(runDir, name+".console") }
 func romPath(name string) string     { return filepath.Join(runDir, name+".rom") }
-func programPath(name string) string { return filepath.Join(runDir, name+".invirtio") }
+func programDir(name string) string  { return filepath.Join(runDir, name+".program") }
+func programPath(name string) string { return filepath.Join(programDir(name), "invirtio") }

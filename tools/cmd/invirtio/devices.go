@@ -202,7 +202,8 @@ func cmdEnable(args []string) error {
 		dev.Program = programPath(*name)
 		copySelf := copyAction("/proc/self/exe", dev.Program, 0755)
 		copySelf.show = showCmd("install", "-m", "0755", self, dev.Program)
-		recordActions = append(recordActions, copySelf)
+		recordActions = append(recordActions, mkdirAction(programDir(*name), 0755),
+			programMountAction(programDir(*name)), copySelf)
 	}
 	data, err := record.Encode(dev)
 	if err != nil {
@@ -327,14 +328,22 @@ func cmdDisable(args []string) error {
 // disablePlan returns the stages that disable a device. The record goes
 // last, so that a disable that stops partway can be run again.
 func disablePlan(name string, dev *record.Device) []stage {
-	forget := []action{removeAction(record.Path(name))}
+	var forget []action
 	if dev.ROM != "" {
 		forget = append(forget, removeAction(dev.ROM))
 	}
-	if dev.Program != "" {
-		forget = append(forget, removeAction(dev.Program))
-	}
+	forget = append(forget, programActions(name, dev)...)
+	forget = append(forget, removeAction(record.Path(name)))
 	return append(disableStages(name, dev), stage{title: "forget the device", actions: forget})
+}
+
+// programActions remove a device's copy of the program that enabled it and
+// the tmpfs that holds it.
+func programActions(name string, dev *record.Device) []action {
+	if dev.Program == "" {
+		return nil
+	}
+	return []action{removeAction(dev.Program), unmountAction(programDir(name)), rmdirAction(programDir(name))}
 }
 
 // disableStages stops a device's guest, removes what a failed guest left on
@@ -390,31 +399,8 @@ func guestStages(name string, dev *record.Device) []stage {
 					run:  func() error { return vdpa.Destroy(name) },
 				},
 				removeAction(logPath(name)),
-				{
-					show: showCmd("umount", logDir(name)),
-					// The stopped guest can leave the log's fd in a cycle
-					// of Unix sockets, which the kernel frees soon after,
-					// so a busy tmpfs is tried for a second.
-					run: func() error {
-						for n := 0; isMountPoint(logDir(name)); n++ {
-							err := unix.Unmount(logDir(name), 0)
-							if err == nil || err != unix.EBUSY || n == 100 {
-								return err
-							}
-							time.Sleep(10 * time.Millisecond)
-						}
-						return nil
-					},
-				},
-				{
-					show: showCmd("rmdir", logDir(name)),
-					run: func() error {
-						if err := os.Remove(logDir(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-							return err
-						}
-						return nil
-					},
-				},
+				unmountAction(logDir(name)),
+				rmdirAction(logDir(name)),
 			},
 		},
 		{
@@ -475,6 +461,9 @@ func cmdUninstall(args []string) error {
 	var stages []stage
 	for _, name := range record.Names(devs) {
 		stages = append(stages, disableStages(name, devs[name])...)
+		if acts := programActions(name, devs[name]); acts != nil {
+			stages = append(stages, stage{title: name + ": remove its copy of the program", actions: acts})
+		}
 	}
 	stages = append(stages, stage{title: "remove what earlier versions installed", actions: legacyActions()})
 	// The user goes before the files, and this program last, so that a
@@ -548,6 +537,52 @@ func legacyActions() []action {
 		})
 	}
 	return acts
+}
+
+// unmountAction unmounts a tmpfs of a device, unless it is not mounted. A
+// stopped guest can leave a log's fd in a cycle of Unix sockets, which the
+// kernel frees soon after, so a busy tmpfs is tried for a second.
+func unmountAction(dir string) action {
+	return action{
+		show: showCmd("umount", dir),
+		run: func() error {
+			for n := 0; isMountPoint(dir); n++ {
+				err := unix.Unmount(dir, 0)
+				if err == nil || err != unix.EBUSY || n == 100 {
+					return err
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return nil
+		},
+	}
+}
+
+// rmdirAction removes an empty directory, unless it is gone.
+func rmdirAction(dir string) action {
+	return action{
+		show: showCmd("rmdir", dir),
+		run: func() error {
+			if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return nil
+		},
+	}
+}
+
+// programMountAction mounts the tmpfs that a device's copy of the program
+// runs from, since /run is often mounted noexec.
+func programMountAction(dir string) action {
+	return action{
+		show: showCmd("mount", "-t", "tmpfs", "-o", "nosuid,nodev,"+programTmpfsOptions, "tmpfs", dir),
+		run: func() error {
+			if isMountPoint(dir) {
+				return nil
+			}
+			return unix.Mount("tmpfs", dir, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, programTmpfsOptions)
+		},
+	}
 }
 
 // removeAction removes a file, unless it is gone.
