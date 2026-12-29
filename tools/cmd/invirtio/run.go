@@ -313,7 +313,7 @@ wait:
 	if !stopping && dev.Type == "gpu" && displaySwitched(name) {
 		logf("switching the display manager back from %s", name)
 		if err := command.Run("systemd-run", "--no-block", "--collect", "--quiet",
-			"--unit=invirtio-display-"+name, binPath, "display", "off", name); err != nil {
+			"--unit=invirtio-display-"+name, devProgram(dev), "display", "off", name); err != nil {
 			warn("%v", err)
 		}
 	} else if stopping || dev.Type != "net" || !live || !vdpa.Attached(name) {

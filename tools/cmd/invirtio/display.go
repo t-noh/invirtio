@@ -63,7 +63,7 @@ func displayOn(name string, dev *record.Device, dm string) error {
 		sysfs.Write(bind, "0\n")
 	}
 	logf("starting the guest of %s", name)
-	if err := command.Run("systemd-run", startArgs(name, dev.Type)...); err != nil {
+	if err := command.Run("systemd-run", startArgs(name, dev.Type, devProgram(dev))...); err != nil {
 		return displayBack(name, dev, dm, err)
 	}
 	if err := writeDisplayFiles(name, dev, dm); err != nil {
@@ -302,11 +302,11 @@ func displaySwitched(name string) bool {
 
 // displayAction runs invirtio display in a transient unit and waits for it,
 // so that it finishes when the session that started it ends.
-func displayAction(on bool, name string) action {
+func displayAction(on bool, name, prog string) action {
 	mode := "off"
 	if on {
 		mode = "on"
 	}
 	return cmdAction("systemd-run", "--wait", "--collect", "--quiet", "--unit=invirtio-display-"+name,
-		binPath, "display", mode, name)
+		prog, "display", mode, name)
 }

@@ -254,8 +254,35 @@ func TestDisableDryRun(t *testing.T) {
 	}
 }
 
+func TestDisableDryRunProgram(t *testing.T) {
+	stages := disablePlan("gpu-01-00-0", &record.Device{Address: "0000:01:00.0", Type: "gpu",
+		Program: "/run/invirtio/gpu-01-00-0.invirtio"})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	err = runStages(stages, true, false)
+	os.Stdout = stdout
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	out.ReadFrom(r)
+	for _, want := range []string{
+		"/run/invirtio/gpu-01-00-0.invirtio display off gpu-01-00-0",
+		"$ rm -f /run/invirtio/gpu-01-00-0.invirtio",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the dry run lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestStartArgs(t *testing.T) {
-	got := strings.Join(startArgs("net-05-00-0", "net"), " ")
+	got := strings.Join(startArgs("net-05-00-0", "net", binPath), " ")
 	for _, want := range []string{"--unit=invirtio@net-05-00-0.service", "-p Type=notify",
 		"-p KillMode=mixed", "-p DelegateSubgroup=supervisor", "/usr/local/sbin/invirtio run net-05-00-0"} {
 		if !strings.Contains(got, want) {

@@ -190,6 +190,20 @@ func cmdEnable(args []string) error {
 			recordActions = append(recordActions, copyAction(*rom, dev.ROM, 0600))
 		}
 	}
+	// The services run as root, so a program other than the installed one,
+	// such as a build in a user's directory, runs from a copy that only
+	// root can change. The copy is of the running program, which the build
+	// can no longer change.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if same, err := sameFile(self, binPath); err != nil || !same {
+		dev.Program = programPath(*name)
+		copySelf := copyAction("/proc/self/exe", dev.Program, 0755)
+		copySelf.show = showCmd("install", "-m", "0755", self, dev.Program)
+		recordActions = append(recordActions, copySelf)
+	}
 	data, err := record.Encode(dev)
 	if err != nil {
 		return err
@@ -212,7 +226,7 @@ func cmdEnable(args []string) error {
 				"manager bind to it and graphical sessions take " + *mesa + ",\n" +
 				"and starts the display manager. If it does not start, everything goes\n" +
 				"back to the host's driver. Its log: journalctl -u invirtio-display-" + *name,
-			actions: []action{displayAction(true, *name)},
+			actions: []action{displayAction(true, *name, devProgram(dev))},
 		})
 	} else {
 		stages = append(stages, stage{
@@ -221,7 +235,7 @@ func cmdEnable(args []string) error {
 				"starts the guest as the " + guestUser + " user, and attaches the guest's device\n" +
 				"with vdpa dev add. It lasts until the device is disabled or the host\n" +
 				"reboots. Its log: journalctl -u " + unit,
-			actions: []action{startAction(*name, typ)},
+			actions: []action{startAction(*name, typ, devProgram(dev))},
 		})
 	}
 	if err := runStages(stages, *dry, *yes); err != nil {
@@ -252,7 +266,7 @@ var cpuListRE = regexp.MustCompile(`^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$`)
 // processes to let go of a GPU, and a stop can wait for VDUSE's message
 // timeout and then for the launcher's. A guest that exits is not restarted,
 // and its service stays failed until the device is disabled.
-func startArgs(name, typ string) []string {
+func startArgs(name, typ, prog string) []string {
 	stop := "120"
 	if typ == "gpu" {
 		stop = "240"
@@ -262,12 +276,12 @@ func startArgs(name, typ string) []string {
 		"-p", "Type=notify", "-p", "NotifyAccess=main", "-p", "TimeoutStartSec=240",
 		"-p", "TimeoutStopSec=" + stop, "-p", "KillMode=mixed",
 		"-p", "Delegate=yes", "-p", "DelegateSubgroup=supervisor",
-		binPath, "run", name,
+		prog, "run", name,
 	}
 }
 
-func startAction(name, typ string) action {
-	return cmdAction("systemd-run", startArgs(name, typ)...)
+func startAction(name, typ, prog string) action {
+	return cmdAction("systemd-run", startArgs(name, typ, prog)...)
 }
 
 func cmdDisable(args []string) error {
@@ -317,6 +331,9 @@ func disablePlan(name string, dev *record.Device) []stage {
 	if dev.ROM != "" {
 		forget = append(forget, removeAction(dev.ROM))
 	}
+	if dev.Program != "" {
+		forget = append(forget, removeAction(dev.Program))
+	}
 	return append(disableStages(name, dev), stage{title: "forget the device", actions: forget})
 }
 
@@ -332,7 +349,7 @@ func disableStages(name string, dev *record.Device) []stage {
 		notes: "This ends the graphical sessions if the display manager runs on the guest.\n" +
 			"A transient unit stops it, stops the guest, returns the GPU to its host\n" +
 			"driver and starts it again. Its log: journalctl -u invirtio-display-" + name,
-		actions: []action{displayAction(false, name)},
+		actions: []action{displayAction(false, name, devProgram(dev))},
 	}}, guestStages(name, dev)...)
 }
 

@@ -62,6 +62,16 @@ func guestFiles(typ string) (kernel, initrd, modinfo string) {
 	return guestPath, initrdPath, modinfoPath
 }
 
+// devProgram returns the program that a device's services run, the
+// installed one unless a different program enabled the device, whose copy
+// they then run.
+func devProgram(dev *record.Device) string {
+	if dev.Program != "" {
+		return dev.Program
+	}
+	return binPath
+}
+
 // deviceGuestFiles returns the guest files of a device, from its guest's
 // build directory if it has one.
 func deviceGuestFiles(dev *record.Device) (kernel, initrd, modinfo string) {
@@ -84,3 +94,4 @@ func logDir(name string) string      { return filepath.Join(runDir, name) }
 func logPath(name string) string     { return filepath.Join(logDir(name), "inflight") }
 func consolePath(name string) string { return filepath.Join(runDir, name+".console") }
 func romPath(name string) string     { return filepath.Join(runDir, name+".rom") }
+func programPath(name string) string { return filepath.Join(runDir, name+".invirtio") }

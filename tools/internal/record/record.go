@@ -55,6 +55,9 @@ type Device struct {
 	// initramfs/initramfs.cpio. The launcher opens its files as root, so the
 	// directory's owner controls the guest.
 	Guest string `json:"guest,omitempty"`
+	// Program, if set, is the copy of the invirtio program that enabled the
+	// device, which its services run in place of the installed one.
+	Program string `json:"program,omitempty"`
 }
 
 var defaultMemory = map[string]string{
