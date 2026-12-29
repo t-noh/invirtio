@@ -7,7 +7,8 @@
 # tears the configuration down. With RUN_PERF, bench-net also profiles the
 # device CPU, and the aux CPU where the configuration has one, during the
 # jobs that it names, and once the guest has exited, which perf needs to
-# find its symbols, each profile gets its reports.
+# find its symbols, each profile gets its reports and perf-export.sh exports
+# it.
 # <top> is the run's results directory. It fails, and leaves the
 # configuration up, at the first step that fails.
 . "$(dirname "$0")/lib.sh"
@@ -70,4 +71,5 @@ if [ -n "$RUN_PERF" ] && ! compgen -G "$dir/perf-*.data" >/dev/null; then
     echo "warning: RUN_PERF=$RUN_PERF matched no job of $config"
 elif [ -n "$RUN_PERF" ]; then
     "$INVIRTIO_TEST" bench-perf-report "$dir"
+    "$EVAL_DIR/perf-export.sh" "$dir" || echo "warning: perf-export.sh failed on $dir"
 fi
