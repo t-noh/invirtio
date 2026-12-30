@@ -222,19 +222,25 @@ record_field() {
     jq -r ".$1 // \"\" | if type == \"array\" then join(\" \") else . end" "$GUEST_RECORD"
 }
 
-# Sets, for a guest configuration, PLACEMENT, its name without -idlepoll
-# and -b, HELPER_CPUS, the CPUs of the guest's helper threads and of the
-# service's other processes, AUX_CPUS, the CPUs that bench-net records as
-# cpu_aux, POLL_ARGS and BUILD. The guest's CPU and its user-space stubs
-# always run on the device CPU. In guest the rest of the service runs there
-# too, in guest-aux it runs on AUX_CPU, and guest-unpinned leaves it as
-# invirtio enable does. A configuration with -idlepoll after its name, such
-# as guest-aux-idlepoll, places the same way, and POLL_ARGS gives its guest
-# idle_poll=IDLE_POLL, so that its idle guest CPU polls for interrupts for
-# that many microseconds before it sleeps. BUILD is the build directory of
-# the guest that runs, GUEST_BUILD_B for a configuration with -b at the end
-# of its name, such as guest-aux-idlepoll-b, and GUEST_BUILD otherwise,
-# where empty is the installed guest.
+# Sets, for a guest configuration, PLACEMENT, its name without -idlepoll,
+# -datapoll and -b, HELPER_CPUS, the CPUs of the guest's helper threads and
+# of the service's other processes, AUX_CPUS, the CPUs that bench-net
+# records as cpu_aux, POLL_ARGS, OPTIONS and BUILD. The guest's CPU and its
+# user-space stubs always run on the device CPU. In guest the rest of the
+# service runs there too, in guest-aux it runs on AUX_CPU, and
+# guest-unpinned leaves it as invirtio enable does. A configuration with
+# -idlepoll after its name, such as guest-aux-idlepoll, places the same way,
+# and POLL_ARGS gives its guest idle_poll=IDLE_POLL, so that its idle guest
+# CPU polls for interrupts for that many microseconds before it sleeps. One
+# with -datapoll, such as guest-aux-datapoll, adds busy_poll=BUSY_POLL to
+# the backend's options, so that the backend polls the interface and the
+# queues until it finds no work for that many microseconds. The variants
+# combine in the order of guest-aux-idlepoll-datapoll-b. OPTIONS are the
+# backend's options, GUEST_OPTIONS and those of the variant, separated by
+# commas. BUILD is the build directory of the guest that runs, GUEST_BUILD_B
+# for a configuration with -b at the end of its name, such as
+# guest-aux-idlepoll-b, and GUEST_BUILD otherwise, where empty is the
+# installed guest.
 guest_variant() {
     local name=${1%-b}
     BUILD=${GUEST_BUILD:-}
@@ -244,6 +250,11 @@ guest_variant() {
     fi
     if [ -n "$BUILD" ]; then
         BUILD=$(realpath -e "$BUILD") || die "the guest build of $1 does not exist"
+    fi
+    OPTIONS=$GUEST_OPTIONS
+    if [ "${name%-datapoll}" != "$name" ]; then
+        name=${name%-datapoll}
+        OPTIONS=${OPTIONS:+$OPTIONS,}busy_poll=$BUSY_POLL
     fi
     PLACEMENT=${name%-idlepoll}
     POLL_ARGS=
@@ -341,7 +352,7 @@ self_check() {
             check "its interrupts go to CPU $DEVICE_CPU" [ "$(record_field irq_cpus)" = "$DEVICE_CPU" ]
             check "its arguments are $(guest_args "$config")" [ "$(record_field args)" = "$(guest_args "$config")" ]
             check "its memory is ${GUEST_MEMORY:-the default}" [ "$(record_field memory)" = "$GUEST_MEMORY" ]
-            check "its options are ${GUEST_OPTIONS:-none}" [ "$(record_field options)" = "${GUEST_OPTIONS//,/ }" ]
+            check "its options are ${OPTIONS:-none}" [ "$(record_field options)" = "${OPTIONS//,/ }" ]
             check "its guest is ${BUILD:-the installed one}" [ "$(record_field guest)" = "$BUILD" ]
         fi
         check "its CPU thread and stubs run on CPU $DEVICE_CPU, and its other threads on ${HELPER_CPUS:-any CPU}" service_placed

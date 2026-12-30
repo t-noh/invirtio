@@ -7,7 +7,8 @@
 # to the host's virtio_net. They differ in where the guest's helper
 # threads, the launcher and the supervisor run, as guest_variant in lib.sh
 # describes, and each has a variant with -idlepoll after its name, whose
-# idle guest CPU polls before it sleeps, and one with -b at the end of its
+# idle guest CPU polls before it sleeps, one with -datapoll, whose backend
+# polls the interface and the queues, and one with -b at the end of its
 # name, which runs the guest in GUEST_BUILD_B. A guest that is already
 # enabled is kept, and the self-check fails if its settings differ from the
 # configuration's. Teardown leaves port 0 on the host's native driver.
@@ -38,8 +39,8 @@ setup_guest() {
         if [ -n "$GUEST_MEMORY" ]; then
             args+=(-memory "$GUEST_MEMORY")
         fi
-        if [ -n "$GUEST_OPTIONS" ]; then
-            args+=(-options "$GUEST_OPTIONS")
+        if [ -n "$OPTIONS" ]; then
+            args+=(-options "$OPTIONS")
         fi
         if [ -n "$BUILD" ]; then
             args+=(-guest "$BUILD")
