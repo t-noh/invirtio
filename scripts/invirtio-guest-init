@@ -9,6 +9,17 @@ mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 
+# A net backend with busy_poll polls its interface's NAPI, and the NAPI's
+# interrupt stays masked between polls only while its interface defers its
+# interrupts, for 20 us at a time.
+if grep -qE ',busy_poll=0*[1-9]' /proc/cmdline; then
+	for dev in /sys/class/net/*/device; do
+		[ -e "$dev" ] || continue
+		echo 1 >"${dev%/device}/napi_defer_hard_irqs"
+		echo 20000 >"${dev%/device}/gro_flush_timeout"
+	done
+fi
+
 while :; do
 	setsid cttyhack sh
 	sleep 1
