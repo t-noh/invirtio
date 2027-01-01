@@ -227,7 +227,9 @@ record_field() {
 # of the service's other processes, AUX_CPUS, the CPUs that bench-net
 # records as cpu_aux, POLL_ARGS, OPTIONS and BUILD. The guest's CPU and its
 # user-space stubs always run on the device CPU. In guest the rest of the
-# service runs there too, in guest-aux it runs on AUX_CPU, and
+# service runs there too, in guest-aux it runs on AUX_CPU, in guest-float
+# on every online CPU but the device CPU and the far end's and their SMT
+# siblings, where the host's scheduler places it among the other work, and
 # guest-unpinned leaves it as invirtio enable does. A configuration with
 # -idlepoll after its name, such as guest-aux-idlepoll, places the same way,
 # and POLL_ARGS gives its guest idle_poll=IDLE_POLL, so that its idle guest
@@ -264,9 +266,58 @@ guest_variant() {
     case $PLACEMENT in
     guest) HELPER_CPUS=$DEVICE_CPU AUX_CPUS= ;;
     guest-aux) HELPER_CPUS=$AUX_CPU AUX_CPUS=$AUX_CPU ;;
+    guest-float) HELPER_CPUS=$(cpus_except $(siblings "$DEVICE_CPU,$PEER_CPUS")) AUX_CPUS= ;;
     guest-unpinned) HELPER_CPUS= AUX_CPUS= ;;
     *) die "unknown configuration $1" ;;
     esac
+}
+
+# Prints the given CPU list's CPUs with their online SMT siblings, as lists
+# separated by spaces.
+siblings() {
+    local cpu
+    for cpu in $(tr ',' ' ' <<<"$1"); do
+        if [[ $cpu == *-* ]]; then
+            siblings "$(seq -s, "${cpu%-*}" "${cpu#*-}")"
+        else
+            echo "$cpu"
+            cat "/sys/devices/system/cpu/cpu$cpu/topology/thread_siblings_list" 2>/dev/null || true
+        fi
+    done | tr '\n' ' '
+}
+
+# Prints the online CPUs that none of the given CPU lists names, in the
+# kernel's list format, such as 0-3,5-7,14-15.
+cpus_except() {
+    awk -v online="$(cat /sys/devices/system/cpu/online)" -v except="$*" '
+        function add(list, set,   n, parts, i, r, c) {
+            n = split(list, parts, ",")
+            for (i = 1; i <= n; i++) {
+                if (split(parts[i], r, "-") == 2) {
+                    for (c = r[1] + 0; c <= r[2] + 0; c++)
+                        set[c] = 1
+                } else if (parts[i] != "") {
+                    set[parts[i] + 0] = 1
+                }
+            }
+        }
+        BEGIN {
+            add(online, on)
+            gsub(/ +/, ",", except)
+            add(except, ex)
+            out = ""
+            for (c = 0; c <= 4096; c++) {
+                if ((c in on) && !(c in ex)) {
+                    if (start == "")
+                        start = c
+                    last = c
+                } else if (start != "") {
+                    out = out (out == "" ? "" : ",") (start == last ? start : start "-" last)
+                    start = ""
+                }
+            }
+            print out
+        }'
 }
 
 # The guest arguments that config.sh enables a guest configuration with,

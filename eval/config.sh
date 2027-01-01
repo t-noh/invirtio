@@ -3,10 +3,10 @@
 #
 # Sets up and checks, or tears down, a configuration. In native, port 0 is
 # on the host's native driver. In the guest configurations, guest,
-# guest-aux and guest-unpinned, port 0 is driven by its guest and exported
-# to the host's virtio_net. They differ in where the guest's helper
-# threads, the launcher and the supervisor run, as guest_variant in lib.sh
-# describes, and each has a variant with -idlepoll after its name, whose
+# guest-aux, guest-float and guest-unpinned, port 0 is driven by its guest
+# and exported to the host's virtio_net. They differ in where the guest's
+# helper threads, the launcher and the supervisor run, as guest_variant in
+# lib.sh describes, and each has a variant with -idlepoll after its name, whose
 # idle guest CPU polls before it sleeps, one with -datapoll, whose backend
 # polls the interface and the queues, and one with -b at the end of its
 # name, which runs the guest in GUEST_BUILD_B. A guest that is already
@@ -51,10 +51,11 @@ setup_guest() {
     guest)
         systemctl set-property --runtime "$GUEST_UNIT" AllowedCPUs="$DEVICE_CPU"
         ;;
-    guest-aux)
-        # The service may use both CPUs, since the guest's CPU thread runs on
-        # the device CPU, and its other processes move to the aux CPU.
-        systemctl set-property --runtime "$GUEST_UNIT" AllowedCPUs="$AUX_CPU,$DEVICE_CPU"
+    guest-aux | guest-float)
+        # The service may use the helper CPUs and the device CPU, since the
+        # guest's CPU thread runs on the device CPU, and its other processes
+        # move to the helper CPUs.
+        systemctl set-property --runtime "$GUEST_UNIT" AllowedCPUs="$HELPER_CPUS,$DEVICE_CPU"
         # The launcher, the supervisor and UML's helper processes, which are
         # children of the UML process with its name, move. A second pass
         # moves threads that the first pass's processes created while it ran.
@@ -65,11 +66,11 @@ setup_guest() {
                 ppid=$(awk '$1 == "PPid:" { print $2 }' "/proc/$pid/status" 2>/dev/null) || continue
                 case $comm in
                 invirtio | invirtio-launch)
-                    taskset -a -p -c "$AUX_CPU" "$pid" >/dev/null || true
+                    taskset -a -p -c "$HELPER_CPUS" "$pid" >/dev/null || true
                     ;;
                 linux)
                     if [ "$(cat "/proc/$ppid/comm" 2>/dev/null)" = linux ]; then
-                        taskset -a -p -c "$AUX_CPU" "$pid" >/dev/null || true
+                        taskset -a -p -c "$HELPER_CPUS" "$pid" >/dev/null || true
                     fi
                     ;;
                 esac
