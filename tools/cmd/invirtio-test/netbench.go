@@ -179,7 +179,7 @@ Jobs:`+netBenchJobList())
 	perfJob := fs.String("perf", "", "profile the device CPU and the -aux-cpus with perf during the jobs whose names contain this string")
 	count := fs.Bool("count", false, "count the cycles and instructions of the CPU sets with perf stat during each run")
 	conns := fs.Int("conns-per-thread", 16, "the connections of each thread of memtier and wrk, which run a thread on each of the far end's CPUs")
-	jobs := fs.String("jobs", "", "run only the jobs whose names contain this string")
+	jobs := fs.String("jobs", "", "run only the jobs whose names contain one of these comma-separated strings")
 	opts := bench.AddFlags(fs, 5, 1)
 	fs.Parse(args)
 	targets := fs.Args()
@@ -202,7 +202,7 @@ Jobs:`+netBenchJobList())
 	}
 	s := &netBenchSuite{seconds: *seconds, omit: *omit, mtu: *mtu, opts: opts, perfJob: *perfJob, count: *count, conns: *conns}
 	for _, j := range netBenchJobs {
-		if strings.Contains(j.Name, *jobs) {
+		if jobSelected(j.Name, *jobs) {
 			s.jobs = append(s.jobs, j)
 		}
 	}
@@ -309,6 +309,17 @@ Jobs:`+netBenchJobList())
 	summary := s.results.Summary(netBenchJobDefs())
 	fmt.Print(summary)
 	return os.WriteFile(filepath.Join(s.out, "summary.txt"), []byte(summary), 0644)
+}
+
+// jobSelected reports whether a job's name contains one of the
+// comma-separated strings of -jobs, which an empty -jobs always does.
+func jobSelected(name, jobs string) bool {
+	for _, s := range strings.Split(jobs, ",") {
+		if strings.Contains(name, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // profileCPUs returns the CPUs that perf records for -perf, the device CPU

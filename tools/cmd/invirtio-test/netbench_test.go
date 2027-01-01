@@ -41,3 +41,19 @@ func TestProfileCPUs(t *testing.T) {
 		}
 	}
 }
+
+func TestJobSelected(t *testing.T) {
+	for _, c := range []struct {
+		name, jobs string
+		want       bool
+	}{
+		{"netperf:TCP_RR", "", true},
+		{"netperf:TCP_RR", "TCP_RR", true},
+		{"iperf3:tcp:rx-1", "netperf:TCP_RR,iperf3:tcp:rx-1", true},
+		{"iperf3:tcp:rx-4", "netperf:TCP_RR,iperf3:tcp:rx-1", false},
+	} {
+		if got := jobSelected(c.name, c.jobs); got != c.want {
+			t.Errorf("jobSelected(%q, %q) = %v, want %v", c.name, c.jobs, got, c.want)
+		}
+	}
+}
